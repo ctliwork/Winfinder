@@ -2350,10 +2350,10 @@
   if (W.activateAfterClick) {
     let filePress = false;
     document.addEventListener('pointerdown', (ev) => {
-      if (!ev.isTrusted || ev.button !== 0 || !ev.isPrimary) return;
+      if (!ev.isTrusted || !ev.isPrimary) return;
       const row = ev.target.closest?.('.item[draggable="true"]');
       const entry = row && content.contains(row) ? itemFromEl(ev.target)?.entry : null;
-      filePress = !!entry && !isVirtual(entry) && !G.renaming;
+      filePress = ev.button === 0 && !!entry && !isVirtual(entry) && !G.renaming;
       if (!filePress) W.activateAfterClick();
     }, true);
     document.addEventListener('pointerup', (ev) => {
