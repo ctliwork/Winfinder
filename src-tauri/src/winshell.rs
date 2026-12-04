@@ -368,41 +368,67 @@ pub fn recycle(hwnd: HWND, paths: &[String]) -> Vec<String> {
     paths.iter().filter(|p| std::path::Path::new(p.as_str()).symlink_metadata().is_ok()).cloned().collect()
 }
 
-/// Defer mouse activation so background file drags leave the foreground
-/// target usable. Keep the normal taskbar entry for explicit activation.
-pub fn defer_client_mouse_activation(hwnd: HWND) {
-    use windows::Win32::UI::WindowsAndMessaging::{
-        GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
-    };
-    unsafe {
-        let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-        let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | (WS_EX_NOACTIVATE | WS_EX_APPWINDOW).0 as isize);
-        let _ = SetWindowSubclass(hwnd, Some(mouse_activation_subclass), 0xF1D4, 0);
-    }
+thread_local! {
+    static ACTIVATION_BEFORE_PRESS: std::cell::Cell<Option<(HWND, std::time::Instant)>> = const { std::cell::Cell::new(None) };
+}
+
+pub fn track_mouse_activation(hwnd: HWND) {
+    unsafe { let _ = SetWindowSubclass(hwnd, Some(mouse_activation_subclass), 0xF1D4, 0); }
 }
 
 unsafe extern "system" fn mouse_activation_subclass(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, id: usize, _: usize) -> LRESULT {
-    use windows::Win32::UI::WindowsAndMessaging::{HTCLIENT, MA_NOACTIVATE, WM_MOUSEACTIVATE, WM_NCDESTROY};
-    if msg == WM_MOUSEACTIVATE && (lp.0 as u32 & 0xffff) == HTCLIENT as u32 {
-        return LRESULT(MA_NOACTIVATE as isize);
-    }
-    if msg == WM_NCDESTROY {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindow, GW_HWNDNEXT, HTCLIENT, WA_CLICKACTIVE, WM_ACTIVATE, WM_LBUTTONDOWN, WM_MOUSEACTIVATE, WM_NCDESTROY,
+    };
+    if msg == WM_MOUSEACTIVATE && (lp.0 as u32 & 0xffff) == HTCLIENT as u32
+        && ((lp.0 as u32) >> 16) == WM_LBUTTONDOWN
+    {
+        let previous = GetForegroundWindow();
+        if !previous.is_invalid() && previous != hwnd {
+            ACTIVATION_BEFORE_PRESS.with(|state| state.set(Some((previous, std::time::Instant::now()))));
+        }
+    } else if msg == WM_ACTIVATE {
+        let activation = (wp.0 & 0xffff) as u32;
+        if activation == 0 {
+            clear_mouse_activation();
+        } else if activation == WA_CLICKACTIVE as u32 || GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0 {
+            ACTIVATION_BEFORE_PRESS.with(|state| {
+                if state.get().is_none() {
+                    let previous = HWND(lp.0 as _);
+                    let previous = if previous.is_invalid() {
+                        GetWindow(hwnd, GW_HWNDNEXT).unwrap_or_default()
+                    } else { previous };
+                    if !previous.is_invalid() && previous != hwnd {
+                        state.set(Some((previous, std::time::Instant::now())));
+                    }
+                }
+            });
+        }
+    } else if msg == WM_NCDESTROY {
         let _ = RemoveWindowSubclass(hwnd, Some(mouse_activation_subclass), id);
+        clear_mouse_activation();
     }
     DefSubclassProc(hwnd, msg, wp, lp)
 }
 
-pub fn activate_after_click(hwnd: HWND) {
+pub fn clear_mouse_activation() {
+    ACTIVATION_BEFORE_PRESS.with(|state| state.set(None));
+}
+
+fn restore_drag_order(hwnd: HWND) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetAncestor, GetForegroundWindow, SetForegroundWindow, WindowFromPoint, GA_ROOT,
+        GetAncestor, GetForegroundWindow, IsWindowVisible, SetWindowPos, GA_ROOT, SWP_NOACTIVATE, SWP_NOMOVE,
+        SWP_NOOWNERZORDER, SWP_NOSIZE,
     };
-    let mut point = POINT::default();
+    let Some((previous, when)) = ACTIVATION_BEFORE_PRESS.with(|state| state.take()) else { return false };
     unsafe {
-        if GetForegroundWindow() != hwnd && GetCursorPos(&mut point).is_ok()
-            && GetAncestor(WindowFromPoint(point), GA_ROOT) == hwnd
+        if when.elapsed().as_secs() > 10 || GetForegroundWindow() != hwnd || !IsWindowVisible(previous).as_bool()
+            || GetAncestor(previous, GA_ROOT) != previous
         {
-            let _ = SetForegroundWindow(hwnd);
+            return false;
         }
+        SetWindowPos(hwnd, Some(previous), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER).is_ok()
     }
 }
 
@@ -429,7 +455,8 @@ pub fn drag_files(hwnd: HWND, paths: &[String]) -> Result<(), String> {
             // (Explorer) does that, and Windows lets a program come to the front
             // only if the one in front (this one, running the drag) allows it.
             let _ = windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(windows::Win32::UI::WindowsAndMessaging::ASFW_ANY);
-            SHDoDragDrop(Some(hwnd), &data, None::<&IDropSource>, DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK)?;
+            let owner = if restore_drag_order(hwnd) { None } else { Some(hwnd) };
+            SHDoDragDrop(owner, &data, None::<&IDropSource>, DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK)?;
             Ok(())
         })();
         for p in pidls {

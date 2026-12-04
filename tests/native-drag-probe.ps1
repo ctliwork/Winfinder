@@ -19,6 +19,14 @@ public static class FileDragProbe {
     [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr window, ref Point point);
     [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] private static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr window, uint command);
+
+    private static bool IsAbove(IntPtr upper, IntPtr lower) {
+        for (IntPtr current = upper; current != IntPtr.Zero; current = GetWindow(current, 2)) {
+            if (current == lower) return true;
+        }
+        return false;
+    }
     [DllImport("user32.dll")] private static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
 
     private static void Button(uint flags) { mouse_event(flags, 0, 0, 0, UIntPtr.Zero); }
@@ -59,31 +67,29 @@ public static class FileDragProbe {
                                 Button(2);
                                 break;
                             case 2:
-                                if (GetForegroundWindow() != target.Handle) throw new Exception("Foreground changed on press: " + GetForegroundWindow() + ", source " + source + ", target " + target.Handle);
                                 SetCursorPos(start.X + 30, start.Y);
                                 break;
                             case 3:
-                                if (GetForegroundWindow() != target.Handle) throw new Exception("Starting the drag raised Winfinder.");
+                                if (!IsAbove(target.Handle, source)) throw new Exception("Starting the drag left Winfinder above the drop target.");
                                 SetCursorPos(target.Left + 70, target.Top + 65);
                                 break;
                             case 4:
-                                if (GetForegroundWindow() != target.Handle) throw new Exception("The target lost foreground during hover.");
+                                if (!IsAbove(target.Handle, source)) throw new Exception("The drop target was covered during hover.");
                                 Button(4);
                                 break;
                             case 5:
                                 if (!received) throw new Exception("Target did not receive the file through native drag/drop.");
-                                if (GetForegroundWindow() != target.Handle) throw new Exception("Drop raised Winfinder.");
-                                Console.WriteLine("NATIVE DRAG PASS: target remained foreground and received the file");
+                                if (!IsAbove(target.Handle, source)) throw new Exception("Drop left Winfinder above the target.");
+                                Console.WriteLine("NATIVE DRAG PASS: target remained above the source and received the file");
                                 SetCursorPos(start.X, start.Y);
                                 Button(2);
                                 break;
                             case 6:
-                                if (GetForegroundWindow() != target.Handle) throw new Exception("The file press activated before release.");
                                 Button(4);
                                 break;
                             case 7:
                                 if (GetForegroundWindow() != source) throw new Exception("Ordinary file click did not activate Winfinder.");
-                                Console.WriteLine("NATIVE CLICK PASS: the source activates after ordinary click");
+                                Console.WriteLine("NATIVE CLICK PASS: an ordinary file click activates the source");
                                 target.Close();
                                 break;
                         }

@@ -258,9 +258,9 @@ async fn on_ui<T: Send + 'static>(
 }
 
 #[tauri::command]
-async fn activate_after_click(window: tauri::WebviewWindow) -> Result<(), String> {
+async fn clear_drag_activation(window: tauri::WebviewWindow) -> Result<(), String> {
     #[cfg(windows)]
-    return on_ui(window, winshell::activate_after_click).await;
+    return on_ui(window, |_| winshell::clear_mouse_activation()).await;
     #[cfg(not(windows))]
     {
         let _ = window;
@@ -757,7 +757,7 @@ fn create_main_window(app: &AppHandle) -> tauri::Result<()> {
     let window = builder.build()?;
     #[cfg(windows)]
     if let Ok(hwnd) = window.hwnd() {
-        winshell::defer_client_mouse_activation(windows::Win32::Foundation::HWND(hwnd.0 as _));
+        winshell::track_mouse_activation(windows::Win32::Foundation::HWND(hwnd.0 as _));
     }
     let scale = saved_scale(app);
     if scale != 1.0 {
@@ -1015,7 +1015,7 @@ pub fn run() {
             places, pin_home, list_dir, list_many, cloud_pin, new_file, dir_size, cancel_dir_sizes, compress, extract, open_terminal, term_open, term_write, term_resize, term_close, native_menu, properties,
             clipboard_write, clipboard_read, clipboard_clear, save_theme, set_ui_scale, preview_available, preview_show, preview_move, preview_hide, preview_warm, cancel_transfer, restore_trash,
             everything_available, everything, content_search, disk_free, disk_space, recent_files, resolve_link, folder_count, thumbnail, open_path, reveal, trash, rename, mkdir,
-            transfer, read_text, rich_preview, media_info, folder_icon, reclaim_focus, activate_after_click, drag_files, search, watch, check_update, install_update, set_keep_running, set_run_at_login, snap_layouts, quit
+            transfer, read_text, rich_preview, media_info, folder_icon, reclaim_focus, clear_drag_activation, drag_files, search, watch, check_update, install_update, set_keep_running, set_run_at_login, snap_layouts, quit
         ])
         .run(tauri::generate_context!())
         .expect("error while running Winfinder");

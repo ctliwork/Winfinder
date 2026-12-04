@@ -2347,22 +2347,10 @@
   }
 
   // ---------- drag and drop ----------
-  if (W.activateAfterClick) {
-    let filePress = false;
-    document.addEventListener('pointerdown', (ev) => {
-      if (!ev.isTrusted || !ev.isPrimary) return;
-      const row = ev.target.closest?.('.item[draggable="true"]');
-      const entry = row && content.contains(row) ? itemFromEl(ev.target)?.entry : null;
-      filePress = ev.button === 0 && !!entry && !isVirtual(entry) && !G.renaming;
-      if (!filePress) W.activateAfterClick();
-    }, true);
+  if (W.clearDragActivation) {
     document.addEventListener('pointerup', (ev) => {
-      if (!ev.isTrusted || ev.button !== 0 || !ev.isPrimary || !filePress) return;
-      filePress = false;
-      if (content.contains(ev.target)) W.activateAfterClick();
+      if (ev.isTrusted && ev.button === 0 && ev.isPrimary) W.clearDragActivation();
     }, true);
-    document.addEventListener('pointercancel', () => { filePress = false; }, true);
-    document.addEventListener('dragstart', () => { filePress = false; }, true);
   }
   content.addEventListener('dragstart', (ev) => {
     const it = itemFromEl(ev.target);

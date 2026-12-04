@@ -155,7 +155,7 @@
     minimize: () => win.minimize(),
     toggleMaximize: () => win.toggleMaximize(),
     snapLayouts: () => invoke('snap_layouts').catch(() => {}),
-    ...(isWin ? { activateAfterClick: () => invoke('activate_after_click').catch(() => {}) } : {}),
+    ...(isWin ? { clearDragActivation: () => invoke('clear_drag_activation').catch(() => {}) } : {}),
     reclaimFocus: () => invoke('reclaim_focus').catch(() => false),
     close: () => win.close(),
     setTheme: (theme) => win.setTheme(theme === 'system' ? null : theme).catch(() => {}),
