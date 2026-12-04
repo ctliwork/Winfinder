@@ -381,6 +381,10 @@ unsafe extern "system" fn mouse_activation_subclass(hwnd: HWND, msg: u32, wp: WP
     use windows::Win32::UI::WindowsAndMessaging::{
         GetForegroundWindow, GetWindow, GW_HWNDNEXT, HTCLIENT, WA_CLICKACTIVE, WM_ACTIVATE, WM_LBUTTONDOWN, WM_MOUSEACTIVATE, WM_NCDESTROY,
     };
+    #[cfg(debug_assertions)]
+    if std::env::var_os("WINFINDER_DEVTOOLS_PORT").is_some() && (msg == WM_ACTIVATE || msg == WM_MOUSEACTIVATE) {
+        eprintln!("drag activation message: {msg:#x}, wp={:#x}, lp={:#x}", wp.0, lp.0);
+    }
     if msg == WM_MOUSEACTIVATE && (lp.0 as u32 & 0xffff) == HTCLIENT as u32
         && ((lp.0 as u32) >> 16) == WM_LBUTTONDOWN
     {
@@ -421,14 +425,22 @@ fn restore_drag_order(hwnd: HWND) -> bool {
         GetAncestor, GetForegroundWindow, IsWindowVisible, SetWindowPos, GA_ROOT, SWP_NOACTIVATE, SWP_NOMOVE,
         SWP_NOOWNERZORDER, SWP_NOSIZE,
     };
-    let Some((previous, when)) = ACTIVATION_BEFORE_PRESS.with(|state| state.take()) else { return false };
+    let snapshot = ACTIVATION_BEFORE_PRESS.with(|state| state.take());
+    #[cfg(debug_assertions)]
+    if std::env::var_os("WINFINDER_DEVTOOLS_PORT").is_some() {
+        eprintln!("drag began: source={hwnd:?}, previous={snapshot:?}");
+    }
+    let Some((previous, when)) = snapshot else { return false };
     unsafe {
         if when.elapsed().as_secs() > 10 || GetForegroundWindow() != hwnd || !IsWindowVisible(previous).as_bool()
             || GetAncestor(previous, GA_ROOT) != previous
         {
             return false;
         }
-        SetWindowPos(hwnd, Some(previous), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER).is_ok()
+        let placed = SetWindowPos(hwnd, Some(previous), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        #[cfg(debug_assertions)]
+        if std::env::var_os("WINFINDER_DEVTOOLS_PORT").is_some() { eprintln!("drag order: {placed:?}"); }
+        placed.is_ok()
     }
 }
 

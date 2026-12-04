@@ -9,10 +9,12 @@ fs.mkdirSync(out, { recursive: true });
 const file = path.join(out, 'Drag.txt');
 fs.writeFileSync(file, 'Native drag fixture');
 const child = spawn(path.resolve('src-tauri/target/debug/Winfinder.exe'), [`--dir=${out}`], {
-  env: { ...process.env, WINFINDER_DEVTOOLS_PORT: '9239' }, stdio: 'ignore',
+  env: { ...process.env, WINFINDER_DEVTOOLS_PORT: '9239' }, stdio: ['ignore', 'ignore', 'pipe'],
 });
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let browser, page;
+let sourceTrace = '';
+child.stderr.on('data', (chunk) => { sourceTrace = (sourceTrace + chunk).slice(-15000); });
 try {
   for (let i = 0; i < 100 && !page; i++) {
     try {
@@ -32,6 +34,15 @@ try {
   await page.reload();
   const row = page.locator('.lrow .nm').filter({ hasText: /^Drag[.]txt$/ });
   await row.waitFor();
+  await page.evaluate(() => {
+    window.__dragEvents = [];
+    for (const type of ['pointerdown', 'mousedown', 'dragstart', 'pointercancel', 'pointerup']) {
+      document.addEventListener(type, (event) => {
+        window.__dragEvents.push({ type, trusted: event.isTrusted,
+          target: event.target?.className, item: !!event.target?.closest?.('.item') });
+      }, true);
+    }
+  });
   const point = await row.evaluate((el) => {
     const b = el.getBoundingClientRect();
     return { x: Math.ceil((b.left + 8) * devicePixelRatio), y: Math.round((b.top + b.height / 2) * devicePixelRatio) };
@@ -44,6 +55,11 @@ try {
     "& ([ScriptBlock]::Create((Get-Content -Raw -LiteralPath 'tests/native-drag-probe.ps1'))) " +
       `-Source ${handle} -ClientX ${point.x} -ClientY ${point.y} -File '${file.replaceAll("'", "''")}'`], { encoding: 'utf8', timeout: 25000 });
   console.log(result.stdout);
+  await new Promise((resolve) => setImmediate(resolve));
+  if (result.status !== 0) {
+    console.log('SOURCE EVENTS', await page.evaluate(() => window.__dragEvents));
+    console.log('SOURCE TRACE', sourceTrace);
+  }
   assert.equal(result.status, 0, result.stderr || String(result.error));
   assert.match(result.stdout, /NATIVE DRAG PASS/);
   assert.match(result.stdout, /NATIVE CLICK PASS/);
