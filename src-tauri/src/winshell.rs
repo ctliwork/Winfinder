@@ -392,17 +392,22 @@ pub fn defer_client_mouse_activation(hwnd: HWND) {
 }
 
 unsafe extern "system" fn drag_activation_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON};
     use windows::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, GetAncestor, GetForegroundWindow, WindowFromPoint, GA_ROOT, HCBT_ACTIVATE,
+        CallNextHookEx, GetAncestor, GetForegroundWindow, WindowFromPoint, CBTACTIVATESTRUCT, GA_ROOT, HCBT_ACTIVATE,
     };
     // WebView2 can process WM_MOUSEACTIVATE in a child window. Catch the
     // resulting activation of our own top-level window on this thread.
     if code == HCBT_ACTIVATE as i32 && !ALLOW_CLICK_ACTIVATION.with(|allowed| allowed.get()) {
         let source = DRAG_SOURCE.with(|source| source.get());
         let previous = GetForegroundWindow();
+        let mouse_click = lp.0 != 0 && (*(lp.0 as *const CBTACTIVATESTRUCT)).fMouse.as_bool();
+        // fMouse is set before the button state is necessarily visible to this thread.
+        let left_press = GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0
+            || (mouse_click && GetAsyncKeyState(VK_RBUTTON.0 as i32) >= 0
+                && GetAsyncKeyState(VK_MBUTTON.0 as i32) >= 0);
         if !source.is_invalid() && wp.0 == source.0 as usize
-            && !previous.is_invalid() && previous != source && GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0
+            && !previous.is_invalid() && previous != source && left_press
         {
             let mut cursor = POINT::default();
             if GetCursorPos(&mut cursor).is_ok() && GetAncestor(WindowFromPoint(cursor), GA_ROOT) == source {
