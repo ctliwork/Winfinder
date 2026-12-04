@@ -368,11 +368,57 @@ pub fn recycle(hwnd: HWND, paths: &[String]) -> Vec<String> {
     paths.iter().filter(|p| std::path::Path::new(p.as_str()).symlink_metadata().is_ok()).cloned().collect()
 }
 
+// Keep an inactive file window behind the current foreground window while
+// WebView2 decides whether a left press becomes a click or a file drag.
+thread_local! {
+    static DEFERRED_MOUSE_ACTIVATION: std::cell::Cell<Option<(HWND, HWND)>> = const { std::cell::Cell::new(None) };
+}
+const MOUSE_ACTIVATION_SUBCLASS: usize = 0xF1D4;
+
+pub fn defer_client_mouse_activation(hwnd: HWND) {
+    unsafe { let _ = SetWindowSubclass(hwnd, Some(mouse_activation_subclass), MOUSE_ACTIVATION_SUBCLASS, 0); }
+}
+
+unsafe extern "system" fn mouse_activation_subclass(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, id: usize, _: usize) -> LRESULT {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, HTCLIENT, MA_NOACTIVATE, WM_LBUTTONDOWN, WM_MOUSEACTIVATE, WM_NCDESTROY,
+    };
+    if msg == WM_MOUSEACTIVATE {
+        DEFERRED_MOUSE_ACTIVATION.with(|pending| pending.set(None));
+        let hit = lp.0 as u32 & 0xffff;
+        let mouse_message = (lp.0 as u32) >> 16;
+        if hit == HTCLIENT as u32 && mouse_message == WM_LBUTTONDOWN {
+            let foreground = GetForegroundWindow();
+            if !foreground.is_invalid() && foreground != hwnd {
+                DEFERRED_MOUSE_ACTIVATION.with(|pending| pending.set(Some((hwnd, foreground))));
+                return LRESULT(MA_NOACTIVATE as isize);
+            }
+        }
+    } else if msg == WM_NCDESTROY {
+        let _ = RemoveWindowSubclass(hwnd, Some(mouse_activation_subclass), id);
+        DEFERRED_MOUSE_ACTIVATION.with(|pending| pending.set(None));
+    }
+    DefSubclassProc(hwnd, msg, wp, lp)
+}
+
+pub fn activate_after_click(hwnd: HWND) {
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow};
+    if let Some((source, previous)) = DEFERRED_MOUSE_ACTIVATION.with(|pending| pending.take()) {
+        unsafe {
+            // Once another window gains focus, this delayed click must not steal it back.
+            if source == hwnd && GetForegroundWindow() == previous {
+                let _ = SetForegroundWindow(hwnd);
+            }
+        }
+    }
+}
+
 /// Drags files out as Explorer does: SHDoDragDrop with the shell's own data
 /// object, so the drag shows the files' icons and "Copy to …", and resting on a
 /// taskbar button brings that app's window forward to drop into. Copy, move or
 /// link, as the target chooses. UI thread; returns once dropped or cancelled.
 pub fn drag_files(hwnd: HWND, paths: &[String]) -> Result<(), String> {
+    DEFERRED_MOUSE_ACTIVATION.with(|pending| pending.set(None));
     use windows::core::HSTRING;
     use windows::Win32::System::Com::IDataObject;
     use windows::Win32::System::Ole::{IDropSource, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE};

@@ -6,6 +6,9 @@ on:
     paths:
       - 'renderer/index.html'
       - 'renderer/app.js'
+      - 'renderer/bridge-tauri.js'
+      - 'tests/native-drag-e2e.mjs'
+      - 'tests/native-drag-probe.ps1'
       - 'renderer/styles.css'
       - 'renderer/early.js'
       - 'src-tauri/src/lib.rs'
@@ -76,6 +79,9 @@ jobs:
       - name: Native preview host regression
         timeout-minutes: 3
         run: node tests/native-preview-e2e.mjs
+      - name: Native drag and window order regression
+        timeout-minutes: 3
+        run: node tests/native-drag-e2e.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -86,3 +92,4 @@ jobs:
             e2e-visibility
             e2e-native-menu
             e2e-native-preview
+            e2e-native-drag
