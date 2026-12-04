@@ -371,12 +371,47 @@ pub fn recycle(hwnd: HWND, paths: &[String]) -> Vec<String> {
 // Keep an inactive file window behind the current foreground window while
 // WebView2 decides whether a left press becomes a click or a file drag.
 thread_local! {
+    static DRAG_SOURCE: std::cell::Cell<HWND> = const { std::cell::Cell::new(HWND(std::ptr::null_mut())) };
+    static ACTIVATION_HOOK: std::cell::Cell<Option<windows::Win32::UI::WindowsAndMessaging::HHOOK>> = const { std::cell::Cell::new(None) };
+    static ALLOW_CLICK_ACTIVATION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static DEFERRED_MOUSE_ACTIVATION: std::cell::Cell<Option<(HWND, HWND)>> = const { std::cell::Cell::new(None) };
 }
 const MOUSE_ACTIVATION_SUBCLASS: usize = 0xF1D4;
 
 pub fn defer_client_mouse_activation(hwnd: HWND) {
-    unsafe { let _ = SetWindowSubclass(hwnd, Some(mouse_activation_subclass), MOUSE_ACTIVATION_SUBCLASS, 0); }
+    use windows::Win32::System::Threading::GetCurrentThreadId;
+    use windows::Win32::UI::WindowsAndMessaging::{SetWindowsHookExW, WH_CBT};
+    unsafe {
+        if SetWindowSubclass(hwnd, Some(mouse_activation_subclass), MOUSE_ACTIVATION_SUBCLASS, 0).as_bool() {
+            DRAG_SOURCE.with(|source| source.set(hwnd));
+            if let Ok(hook) = SetWindowsHookExW(WH_CBT, Some(drag_activation_hook), None, GetCurrentThreadId()) {
+                ACTIVATION_HOOK.with(|state| state.set(Some(hook)));
+            }
+        }
+    }
+}
+
+unsafe extern "system" fn drag_activation_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CallNextHookEx, GetAncestor, GetForegroundWindow, WindowFromPoint, GA_ROOT, HCBT_ACTIVATE,
+    };
+    // WebView2 can process WM_MOUSEACTIVATE in a child window. Catch the
+    // resulting activation of our own top-level window on this thread.
+    if code == HCBT_ACTIVATE as i32 && !ALLOW_CLICK_ACTIVATION.with(|allowed| allowed.get()) {
+        let source = DRAG_SOURCE.with(|source| source.get());
+        let previous = GetForegroundWindow();
+        if !source.is_invalid() && wp.0 == source.0 as usize
+            && !previous.is_invalid() && previous != source && GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0
+        {
+            let mut cursor = POINT::default();
+            if GetCursorPos(&mut cursor).is_ok() && GetAncestor(WindowFromPoint(cursor), GA_ROOT) == source {
+                DEFERRED_MOUSE_ACTIVATION.with(|pending| pending.set(Some((source, previous))));
+                return LRESULT(1);
+            }
+        }
+    }
+    CallNextHookEx(None, code, wp, lp)
 }
 
 unsafe extern "system" fn mouse_activation_subclass(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, id: usize, _: usize) -> LRESULT {
@@ -396,6 +431,10 @@ unsafe extern "system" fn mouse_activation_subclass(hwnd: HWND, msg: u32, wp: WP
         }
     } else if msg == WM_NCDESTROY {
         let _ = RemoveWindowSubclass(hwnd, Some(mouse_activation_subclass), id);
+        if let Some(hook) = ACTIVATION_HOOK.with(|state| state.take()) {
+            let _ = windows::Win32::UI::WindowsAndMessaging::UnhookWindowsHookEx(hook);
+        }
+        DRAG_SOURCE.with(|source| source.set(HWND::default()));
         DEFERRED_MOUSE_ACTIVATION.with(|pending| pending.set(None));
     }
     DefSubclassProc(hwnd, msg, wp, lp)
@@ -407,7 +446,9 @@ pub fn activate_after_click(hwnd: HWND) {
         unsafe {
             // Once another window gains focus, this delayed click must not steal it back.
             if source == hwnd && GetForegroundWindow() == previous {
+                ALLOW_CLICK_ACTIVATION.with(|allowed| allowed.set(true));
                 let _ = SetForegroundWindow(hwnd);
+                ALLOW_CLICK_ACTIVATION.with(|allowed| allowed.set(false));
             }
         }
     }

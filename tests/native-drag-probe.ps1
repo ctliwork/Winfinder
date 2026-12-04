@@ -59,7 +59,7 @@ public static class FileDragProbe {
                                 Button(2);
                                 break;
                             case 2:
-                                if (GetForegroundWindow() != target.Handle) throw new Exception("Pressing a file raised Winfinder.");
+                                if (GetForegroundWindow() != target.Handle) throw new Exception("Foreground changed on press: " + GetForegroundWindow() + ", source " + source + ", target " + target.Handle);
                                 SetCursorPos(start.X + 30, start.Y);
                                 break;
                             case 3:
