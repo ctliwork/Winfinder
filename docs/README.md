@@ -20,3 +20,5 @@ CHG-009 第一切片已通過 [RUN-005](sdlc/test/reports/RUN-005.md)：原生�
 [RUN-006](sdlc/test/reports/RUN-006.md) 記錄右側預覽窗格。 [RUN-007](sdlc/test/reports/RUN-007.md) 記錄直欄 PowerPoint 預覽修正與驗證。
 
 [RUN-008](sdlc/test/reports/RUN-008.md) 記錄投影片預覽逾時修正。
+
+[RUN-010](sdlc/test/reports/RUN-010.md) 記錄 Winfinder 檔案拖曳、視窗順序與原生檔案投放的 Windows 驗證。
