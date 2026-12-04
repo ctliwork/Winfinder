@@ -379,7 +379,7 @@ pub fn track_mouse_activation(hwnd: HWND) {
 unsafe extern "system" fn mouse_activation_subclass(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, id: usize, _: usize) -> LRESULT {
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetForegroundWindow, GetWindow, GW_HWNDNEXT, HTCLIENT, WA_CLICKACTIVE, WM_ACTIVATE, WM_LBUTTONDOWN, WM_MOUSEACTIVATE, WM_NCDESTROY,
+        GetForegroundWindow, HTCLIENT, WA_CLICKACTIVE, WM_ACTIVATE, WM_LBUTTONDOWN, WM_MOUSEACTIVATE, WM_NCDESTROY,
     };
     #[cfg(debug_assertions)]
     if std::env::var_os("WINFINDER_DEVTOOLS_PORT").is_some() && (msg == WM_ACTIVATE || msg == WM_MOUSEACTIVATE) {
@@ -400,9 +400,7 @@ unsafe extern "system" fn mouse_activation_subclass(hwnd: HWND, msg: u32, wp: WP
             ACTIVATION_BEFORE_PRESS.with(|state| {
                 if state.get().is_none() {
                     let previous = HWND(lp.0 as _);
-                    let previous = if previous.is_invalid() {
-                        GetWindow(hwnd, GW_HWNDNEXT).unwrap_or_default()
-                    } else { previous };
+                    let previous = if usable_drag_target(previous) { previous } else { next_visible_window(hwnd) };
                     if !previous.is_invalid() && previous != hwnd {
                         state.set(Some((previous, std::time::Instant::now())));
                     }
@@ -420,9 +418,27 @@ pub fn clear_mouse_activation() {
     ACTIVATION_BEFORE_PRESS.with(|state| state.set(None));
 }
 
+fn usable_drag_target(hwnd: HWND) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, IsIconic, IsWindowVisible, GA_ROOT};
+    unsafe {
+        !hwnd.is_invalid() && IsWindowVisible(hwnd).as_bool()
+            && !IsIconic(hwnd).as_bool() && GetAncestor(hwnd, GA_ROOT) == hwnd
+    }
+}
+
+fn next_visible_window(mut hwnd: HWND) -> HWND {
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindow, GW_HWNDNEXT};
+    while let Ok(next) = unsafe { GetWindow(hwnd, GW_HWNDNEXT) } {
+        if next.is_invalid() || next == hwnd { break; }
+        if usable_drag_target(next) { return next; }
+        hwnd = next;
+    }
+    HWND::default()
+}
+
 fn restore_drag_order(hwnd: HWND) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetAncestor, GetForegroundWindow, IsWindowVisible, SetWindowPos, GA_ROOT, SWP_NOACTIVATE, SWP_NOMOVE,
+        GetForegroundWindow, SetWindowPos, SWP_NOACTIVATE, SWP_NOMOVE,
         SWP_NOOWNERZORDER, SWP_NOSIZE,
     };
     let snapshot = ACTIVATION_BEFORE_PRESS.with(|state| state.take());
@@ -432,9 +448,12 @@ fn restore_drag_order(hwnd: HWND) -> bool {
     }
     let Some((previous, when)) = snapshot else { return false };
     unsafe {
-        if when.elapsed().as_secs() > 10 || GetForegroundWindow() != hwnd || !IsWindowVisible(previous).as_bool()
-            || GetAncestor(previous, GA_ROOT) != previous
-        {
+        let foreground = GetForegroundWindow();
+        if when.elapsed().as_secs() > 10 || foreground != hwnd || !usable_drag_target(previous) {
+            #[cfg(debug_assertions)]
+            if std::env::var_os("WINFINDER_DEVTOOLS_PORT").is_some() {
+                eprintln!("drag order ignored: foreground={foreground:?}, visible={}", usable_drag_target(previous));
+            }
             return false;
         }
         let placed = SetWindowPos(hwnd, Some(previous), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);

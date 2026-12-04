@@ -70,7 +70,7 @@ public static class FileDragProbe {
                                 SetCursorPos(start.X + 30, start.Y);
                                 break;
                             case 3:
-                                if (!IsAbove(target.Handle, source)) throw new Exception("Starting the drag left Winfinder above the drop target.");
+                                if (!IsAbove(target.Handle, source)) throw new Exception("Starting the drag left Winfinder above the drop target. Source " + source + ", target " + target.Handle + ", foreground " + GetForegroundWindow());
                                 SetCursorPos(target.Left + 70, target.Top + 65);
                                 break;
                             case 4:
