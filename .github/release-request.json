@@ -1,6 +1,6 @@
 {
-  "request_id": "2026-11-28-powerpoint-preview-deadline",
-  "validation_run_id": 46118212927,
-  "validated_sha": "448a8ac37df1e759e71e42be65bfffe863d9e995",
-  "notes": "修正右側 PowerPoint 預覽可能一直顯示載入中。原生預覽最多等待 8 秒，逾時後縮圖最多再等 3 秒。若無法取得畫面，窗格顯示無法預覽，較晚完成的原生請求不會蓋掉目前結果。\nWindows CI 通過 35 項 JavaScript、37 項 Rust、介面操作與原生預覽回歸。Office 原生畫面本身是否卡住，以及 Word 的原始版面，仍需實機驗證。"
+  "request_id": "2026-12-07-drag-window-order",
+  "validation_run_id": 47313540500,
+  "validated_sha": "0f9783d5b7b3a1b9ef2f6cccc6daa4a6903303c6",
+  "notes": "改善背景視窗拖放。從背景的 Winfinder 拖出檔案時，開始拖曳後會把 Winfinder 放回原接收視窗下方，讓目標保持可見並可接收檔案。普通單擊照常啟用 Winfinder。按下滑鼠至拖曳成立前，來源仍可能短暫置前。\nWindows 已驗證重疊視窗的拖放與普通單擊。35 項 JavaScript、37 項 Rust、Windows 建置與介面回歸通過。實際郵件程式、Esc 取消和 Alt+Tab 尚待實機驗證。\n此版也包含原生 Office 預覽宿主的逾時隔離與診斷改善。完整 PowerPoint 投影片及 Word 原始版面仍待實機比對。"
 }
