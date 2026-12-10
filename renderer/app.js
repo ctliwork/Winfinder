@@ -1998,6 +1998,15 @@
     // it interrupts), Ctrl+V and Ctrl+Shift+V paste, Ctrl+Shift+C copies.
     xt.attachCustomKeyEventHandler((ev) => {
       if (ev.type !== 'keydown') return true;
+      // xterm's legacy Enter encoding does not preserve Shift. Send the
+      // Ctrl+J (LF) multiline input accepted by Claude Code and Codex CLI,
+      // including when they were started manually in an ordinary terminal.
+      if (ev.key === 'Enter' && ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey &&
+          !ev.isComposing && ev.keyCode !== 229) {
+        ev.preventDefault();
+        if (term.alive) api.termWrite(term.id, '\n');
+        return false;
+      }
       const k = ev.key.toLowerCase();
       if (ev.ctrlKey && (k === 'c' && (ev.shiftKey || xt.hasSelection()))) {
         navigator.clipboard?.writeText(xt.getSelection()).catch(() => {});

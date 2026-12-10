@@ -14,8 +14,20 @@ for (const dir of [alpha, beta, bin]) fs.mkdirSync(dir, { recursive: true });
 for (const tool of ['claude', 'codex']) {
   const marker = path.join(bin, tool + '.cwd');
   if (fs.existsSync(marker)) fs.unlinkSync(marker);
-  fs.writeFileSync(path.join(bin, tool + '.cmd'), '@echo off\r\n>"%~dp0' + tool + '.cwd" echo "%CD%"\r\necho WINFINDER_' + tool.toUpperCase() + '_READY\r\n');
+  const capture = tool === 'claude' ? `"${process.execPath}" "%~dp0capture.cjs"\r\n` : '';
+  fs.writeFileSync(path.join(bin, tool + '.cmd'), '@echo off\r\n>"%~dp0' + tool + '.cwd" echo "%CD%"\r\necho WINFINDER_' + tool.toUpperCase() + '_READY\r\n' + capture);
 }
+const input = path.join(bin, 'claude.input');
+const ready = path.join(bin, 'claude.input-ready');
+for (const file of [input, ready]) if (fs.existsSync(file)) fs.unlinkSync(file);
+fs.writeFileSync(path.join(bin, 'capture.cjs'), `
+const fs = require('node:fs');
+process.stdin.setRawMode(true);
+process.stdin.on('data', data => fs.appendFileSync(${JSON.stringify(input)}, data));
+process.stdin.resume();
+fs.writeFileSync(${JSON.stringify(input)}, '');
+fs.writeFileSync(${JSON.stringify(ready)}, 'ready');
+`);
 fs.writeFileSync(path.join(bin, 'codex.ps1'), "throw 'Use the installed sibling cmd shim'\r\n");
 const env = { ...process.env, WINFINDER_DEVTOOLS_PORT: '9231' };
 const pathKey = Object.keys(env).find(k => k.toLowerCase() === 'path') || 'PATH';
@@ -74,6 +86,18 @@ try {
   await page.locator('#menu').getByText('使用 Claude Code 開啟', { exact: true }).click();
   await page.waitForFunction(() => document.querySelector('#tabs .tab.active')?.textContent.includes('Claude Code'));
   await waitMarker('claude', alpha);
+  // [ST-023/BUG-019] Input reaches a real raw-mode Node CLI through xterm,
+  // Tauri IPC and ConPTY. Shift+Enter must not send the submit byte (CR).
+  for (let i = 0; i < 100 && !fs.existsSync(ready); i++) await sleep(100);
+  assert.ok(fs.existsSync(ready), 'raw CLI ready');
+  await page.locator('.term.on .xterm-helper-textarea').focus();
+  const start = fs.statSync(input).size;
+  await page.keyboard.press('Shift+Enter');
+  for (let i = 0; i < 100 && fs.statSync(input).size === start; i++) await sleep(100);
+  assert.deepEqual([...fs.readFileSync(input).subarray(start)], [10], 'Shift+Enter reaches CLI as LF only');
+  await page.keyboard.press('Enter');
+  for (let i = 0; i < 100 && fs.statSync(input).size < start + 2; i++) await sleep(100);
+  assert.deepEqual([...fs.readFileSync(input).subarray(start)], [10, 13], 'ordinary Enter remains CR');
   // [ST-021/CHG-016] The terminal has a real bottom inset.
   const spacing = await page.locator('.term.on').evaluate(el => ({
     padding: parseFloat(getComputedStyle(el).paddingBottom),
@@ -96,3 +120,4 @@ try {
   await browser?.close().catch(() => {});
   spawnSync('taskkill', ['/PID', String(proc.pid), '/T', '/F'], { stdio: 'ignore' });
 }
+

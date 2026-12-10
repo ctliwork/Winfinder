@@ -48,3 +48,29 @@ test('[IT-041/CHG-016] launcher identity is forwarded to the native command and 
   assert.match(bridge, /invoke\('term_open', \{ id, cwd, cols, rows, shell, launcher \}\)/);
   assert.match(css, /\.term \{[^}]*padding: 8px 6px 24px 12px/);
 });
+
+test('[IT-044/BUG-019] Shift+Enter writes one LF, ordinary Enter stays with xterm', () => {
+  const calls = [];
+  let keyboard;
+  const ctx = vm.createContext({
+    term: { id: 7, alive: true }, api: { termWrite: (...args) => calls.push(args) },
+    xt: { attachCustomKeyEventHandler: fn => { keyboard = fn; }, hasSelection: () => false },
+  });
+  const start = source.indexOf('    xt.attachCustomKeyEventHandler(');
+  const end = source.indexOf('\n    // Right-click:', start);
+  assert.ok(start >= 0 && end > start);
+  vm.runInContext(source.slice(start, end), ctx);
+  let prevented = 0;
+  const event = (props = {}) => ({ type: 'keydown', key: 'Enter', shiftKey: false, ctrlKey: false,
+    altKey: false, metaKey: false, isComposing: false, preventDefault: () => prevented++, ...props });
+  assert.equal(keyboard(event({ shiftKey: true })), false);
+  assert.deepEqual(calls, [[7, '\n']]);
+  assert.equal(prevented, 1);
+  for (const props of [{}, { shiftKey: true, ctrlKey: true }, { shiftKey: true, altKey: true },
+    { shiftKey: true, metaKey: true }, { shiftKey: true, isComposing: true }, { shiftKey: true, keyCode: 229 },
+    { shiftKey: true, type: 'keyup' }, { shiftKey: true, type: 'keypress' }]) {
+    assert.equal(keyboard(event(props)), true);
+  }
+  assert.equal(calls.length, 1);
+});
+

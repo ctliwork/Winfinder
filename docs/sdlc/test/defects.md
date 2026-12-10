@@ -166,3 +166,11 @@
 - 修正：同一原生 HMENU 補上缺少的檢視與操作命令，保留現有 Shell 項目；重新利用 Winfinder 排序、分組、剪貼簿、復原與更新流程。
 - 證據：背景選單回歸測試先失敗（實際 extras=[]），修正後本機 45 項 JavaScript 測試通過；新增原生 HMENU 去重與直欄空白處 Windows E2E 驗證。實際 OneDrive 擴充視環境而異，待使用者實機確認。
 - 狀態：VERIFIED（自動化範圍，[RUN-014](reports/RUN-014.md)）；Windows CI 48462946836 全部通過，45 項 JavaScript、40 項 Rust、7 項原生右鍵操作通過；異動：CHG-018。
+
+## BUG-019：Claude Code 終端機 Shift+Enter 無法換行
+
+- 重現：於 Winfinder 內建終端機使用 Claude Code，Shift+Enter 無法輸入多行文字。
+- 根因：`renderer/app.js::startTerm` 的 xterm 自訂按鍵處理沒有將 Shift+Enter 與 Enter 分開，預設編碼丟失 Shift。
+- 修正：獨立 Shift+Enter 傳送 LF（Ctrl+J），符合 [Claude Code 終端機文件](https://code.claude.com/docs/en/terminal-config) 的換行方式；普通 Enter 仍交給 xterm，保留其他按鍵及 IME。
+- 證據：IT-044 修正前失敗、修正後通過；本機 46 項 JavaScript 測試通過。ST-023 設計為真實 Windows WebView2／Tauri IPC／ConPTY 與 raw-mode CLI 替身驗證 LF 與 CR。
+- 狀態：NOT_VERIFIED（Windows CI 待執行）；異動：CHG-019。
