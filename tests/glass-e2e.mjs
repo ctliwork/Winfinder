@@ -80,7 +80,7 @@ try {
         return {
           width: innerWidth, height: innerHeight,
           main: rect('#main'), toolbar: rect('#toolbar'), more: rect('#btn-more'), trash: rect('#btn-trash'),
-          close: rect('.cap.close'), status: rect('#statusbar'),
+          close: rect('.cap.close'), pathbar: rect('#pathbar'), status: rect('#statusbar'),
           tab: rect('.tab.active'), content: rect('#content'),
           sidebarFilter: style('#sidebar').backdropFilter,
           bodyBackground: style('body').backgroundColor,
@@ -102,7 +102,9 @@ try {
       assert.ok(layout.trash.width > 0 && layout.trash.x >= layout.main.x && layout.trash.right <= layout.main.right + 1, 'delete button remains visible at both widths');
       assert.ok(layout.close.right <= layout.main.right + 1, 'caption fits');
       assert.ok(layout.more.x >= layout.main.x, 'more button remains visible');
-      assert.ok(layout.status.bottom <= layout.height + 1, 'status stays in window');
+      assert.ok(layout.pathbar.height > 0 && Math.abs(layout.pathbar.y - layout.toolbar.bottom) <= 1, 'path bar sits directly below toolbar');
+      assert.ok(layout.pathbar.bottom <= layout.content.y + 1, 'path bar precedes file content');
+      assert.ok(layout.status.y >= layout.content.bottom - 1 && layout.status.bottom <= layout.height + 1, 'status stays below content');
       assert.ok(layout.content.height > 200, 'usable file area');
       assert.equal(layout.tabRadius, '9px', 'floating rounded tab');
       for (const panel of layout.outerPanels) {
@@ -352,6 +354,21 @@ try {
     assert.equal(fs.existsSync(path.join(files, original)), false, 'temporary name is replaced');
     report.push({ name: `new-folder-rename-${menuStyle}-${mode}`, passed: true });
   }
+  // [ST-033/CHG-026] Top path bar keeps editable navigation and breadcrumbs.
+  const projectPath = path.join(files, 'Projects');
+  await page.keyboard.press('Control+l');
+  await page.locator('#path-input').waitFor({ state: 'visible' });
+  await page.locator('#path-input').fill(projectPath);
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(p => document.querySelector('#pathbar .crumb:last-child')?.dataset.path?.toLowerCase() === p.toLowerCase(), projectPath);
+  await page.locator('#pathbar .crumb').filter({ hasText: /^files$/ }).click();
+  await page.waitForFunction(p => document.querySelector('#pathbar .crumb:last-child')?.dataset.path?.toLowerCase() === p.toLowerCase(), files);
+  await page.keyboard.press('Control+l');
+  await page.locator('#path-input').waitFor({ state: 'visible' });
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('#path-input').count(), 0, 'Escape restores breadcrumb mode');
+  report.push({ name: 'top-address-bar-navigation', passed: true });
+  console.log('TOP_PATHBAR_PASS');
   // [ST-031/BUG-022] Exercise real WebView2 preview lifecycle repeatedly.
   await cdp.send('HeapProfiler.collectGarbage');
   const heapBefore = await cdp.send('Runtime.getHeapUsage');
