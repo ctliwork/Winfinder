@@ -275,3 +275,41 @@ test('[IT-016/BUG-009] file copy, cut and paste suppress WebView default clipboa
   }
   assert.deepEqual(calls, ['copy', 'move', 'paste']);
 });
+
+test('[IT-050/BUG-022] derived caches stay bounded after thousands of entries', () => {
+  const context = vm.createContext({});
+  vm.runInContext(source.slice(source.indexOf('  function createBudgetCache('), source.indexOf('  const imageWeight')), context);
+  const cache = context.createBudgetCache(16, 4096, (v) => v.length);
+  for (let i = 0; i < 2000; i++) {
+    cache.set(String(i), 'x'.repeat(512));
+    assert.ok(cache.size <= 16);
+    assert.ok(cache.weight <= 4096);
+  }
+  assert.equal(cache.has('0'), false);
+  assert.equal(cache.has('1999'), true);
+  cache.set('large', 'x'.repeat(8192));
+  assert.equal(cache.has('large'), false);
+  const dirs = context.createBudgetCache(2, 5, (v) => v.length, (key) => key === 'active', true);
+  dirs.set('active', [1, 2, 3, 4, 5, 6]);
+  dirs.set('new', [1, 2, 3, 4, 5, 6]);
+  assert.equal(dirs.get('active').length, 6);
+  assert.equal(dirs.get('new').length, 6);
+});
+test('[IT-052/BUG-022] native image queue limits parallel work and backlog', async () => {
+  const context = vm.createContext({});
+  vm.runInContext(source.slice(source.indexOf('  const imageJobs ='), source.indexOf('  const thumbPending')), context);
+  const gate = deferred();
+  let running = 0, peak = 0;
+  const jobs = Array.from({ length: 300 }, () => context.scheduleImageLoad(async () => {
+    peak = Math.max(peak, ++running);
+    await gate.promise;
+    running--;
+    return 'ok';
+  }));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(peak, 4);
+  gate.resolve();
+  const values = await Promise.all(jobs);
+  assert.equal(peak, 4);
+  assert.equal(values.filter((x) => x === 'ok').length, 260);
+});

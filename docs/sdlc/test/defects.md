@@ -189,3 +189,11 @@ BUG-019：前兩次 Windows E2E 未到達按鍵斷言，即因啟動側欄／測
 - 已確認的架構風險：lib.rs drag_files 使用 on_ui 直接執行 winshell::drag_files 的同步 SHDoDragDrop；外部 Drop 目的程式慢速回覆可阻塞主視窗。
 - 修正：原生視窗順序仍在 UI thread 處理；Shell 物件與拖放同步呼叫在專用 OleInitialize STA thread 建立及執行，不跨 thread 傳 COM interface。單次拖放 guard 避免重入。ST-030 慢速外部 Drop 中要求 UI thread IPC 回應；保留原有真實原生傳檔與順序測試。
 - 狀態：NOT_VERIFIED（Windows CI 待執行），不宣稱已確認整個使用者卡死事件的根因。
+
+BUG-020／021 自動化驗證更新：[RUN-017](reports/RUN-017.md) Windows CI 成功。實際事故根因及注音實機仍需人工確認。
+
+## BUG-022：長時間瀏覽資源過度累積
+
+- 重現：使用者回報記憶體約 10GB，未保留 heap dump。
+- 已確認程式風險及修正：[CHG-024](../changes/CHG-024.md)。
+- 狀態：NOT_VERIFIED（本輪 CI 待完成）；不將已確認的程式缺陷直接等同於使用者 10GB 事件的唯一根因。

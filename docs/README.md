@@ -38,3 +38,5 @@ CHG-009 第一切片已通過 [RUN-005](sdlc/test/reports/RUN-005.md)：原生�
 [CHG-020](sdlc/changes/CHG-020.md) 記錄分頁左右分組與鎖定；[RUN-015](sdlc/test/reports/RUN-015.md) 記錄終端機換行（BUG-019）及分頁驗證。
 
 [v0.3.67 更新說明](sdlc/releases/v0.3.67.md)：分頁左右分組、鎖定與 Shift+Enter 終端機換行修正已發布。
+
+[RUN-017](sdlc/test/reports/RUN-017.md)：拖放 UI 回應性與 IME 組字驗證。 [CHG-024](sdlc/changes/CHG-024.md)：記憶體與資源生命週期深度排查。

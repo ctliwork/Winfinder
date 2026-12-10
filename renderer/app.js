@@ -74,8 +74,68 @@
   }
   let state = newTabState();
   const tabs = [state];
-  const dirCache = new Map();
-  const thumbCache = new Map();
+  // Bound derived caches by both count and estimated payload; active
+  // directory listings remain complete, even when one folder is unusually large.
+  function createBudgetCache(maxEntries, maxWeight, weigh, protect = () => false, retainNewest = false) {
+    const map = new Map();
+    let weight = 0;
+    const remove = (key) => {
+      const old = map.get(key);
+      if (!old) return;
+      weight -= old.weight;
+      map.delete(key);
+    };
+    return {
+      get size() { return map.size; },
+      get weight() { return weight; },
+      has: (key) => map.has(key),
+      get(key) {
+        const item = map.get(key);
+        if (!item) return undefined;
+        map.delete(key);
+        map.set(key, item);
+        return item.value;
+      },
+      set(key, value) {
+        remove(key);
+        const cost = weigh(value, key);
+        if (cost > maxWeight && !retainNewest) return;
+        map.set(key, { value, weight: cost });
+        weight += cost;
+        for (const old of map.keys()) {
+          if (map.size <= maxEntries && weight <= maxWeight) break;
+          if ((retainNewest && key === old) || protect(old)) continue;
+          remove(old);
+        }
+      },
+      clear() { map.clear(); weight = 0; },
+    };
+  }
+  const imageWeight = (url, key) => 2 * ((url?.length || 0) + key.length) + 64;
+  const dirCache = createBudgetCache(160, 50000, (v) => Math.max(1, v.entries.length),
+    (key) => (!!state.cwd && isUnder(state.cwd, key)) || G.treeOpen?.has(key), true);
+  const thumbCache = createBudgetCache(512, 32 * 1024 * 1024, imageWeight);
+  // Only a handful of native image requests should be active at once.
+  const imageJobs = [];
+  let imageActive = 0;
+  function scheduleImageLoad(load) {
+    if (imageJobs.length >= 256) return Promise.resolve(undefined);
+    return new Promise((resolve) => {
+      imageJobs.push({ load, resolve });
+      pumpImageJobs();
+    });
+  }
+  function pumpImageJobs() {
+    while (imageActive < 4 && imageJobs.length) {
+      const job = imageJobs.shift();
+      imageActive++;
+      Promise.resolve().then(job.load).then(job.resolve, () => job.resolve(null)).finally(() => {
+        imageActive--;
+        pumpImageJobs();
+      });
+    }
+  }
+  const thumbPending = new Map();
 
   const content = $('#content');
   const view = $('#view');
@@ -275,7 +335,7 @@
   }
 
   // Folder sizes computed on request (menu or preview pane), by path.
-  const dirSizes = new Map();
+  const dirSizes = createBudgetCache(512, 512, () => 1);
   function sizeOf(e) { return e.isDir ? dirSizes.get(norm(e.path))?.size ?? -1 : e.size || 0; }
 
   // Like Explorer: hidden items follow "show hidden"; protected operating
@@ -525,7 +585,7 @@
     if (dir === HOME) {
       await loadHome();
     } else {
-      // During a drag, use what was read ahead (see startNativeDrag).
+      // Reuse a cached listing during drag; the Shell drag loop is off the UI thread.
       const res = await listDir(dir, !(G.dragActive && dirCache.has(dir)));
       if (res.error) {
         toast(`無法打開「${displayName(dir)}」：${errText(res.error)}`);
@@ -672,6 +732,7 @@
   // Laid out like Explorer's navigation pane: Home, OneDrive, the Quick Access
   // pins, then This PC with its drives.
   const PC = '::pc';
+  const treeAttempted = new Set();
   function renderSidebar() {
     if (!G.places) return;
     const nav = $('#places');
@@ -683,7 +744,10 @@
     const row = (p, label, icon, lvl, extra = '', tail = '') => {
       const open = G.treeOpen.has(p);
       const kids = subdirs(p);
-      if (open && !kids) missing.push(p);
+      if (open && !kids && !treeAttempted.has(p) && missing.length < 8 && treeAttempted.size < 512) {
+        treeAttempted.add(p);
+        missing.push(p);
+      }
       const leaf = kids && kids.length === 0;
       let html = `<div class="place${norm(p) === active ? ' active' : ''}" data-path="${esc(p)}" style="--lvl:${lvl}" ${extra}>
         <span class="twisty${open && !leaf ? ' open' : ''}${leaf ? ' none' : ''}" data-twisty="${esc(p)}">${chev}</span>
@@ -719,6 +783,7 @@
 
   function toggleTree(p) {
     if (p === PC) { prefs.pcCollapsed = !prefs.pcCollapsed; savePrefs(); renderSidebar(); return; }
+    treeAttempted.delete(p);
     G.treeOpen.has(p) ? G.treeOpen.delete(p) : G.treeOpen.add(p);
     prefs.treeOpen = [...G.treeOpen];
     savePrefs();
@@ -733,7 +798,7 @@
   function winIcons() { return isWin && !!api.shellIcon && prefs.folderIcons !== 'finder'; }
   // Most types share one icon per extension; these carry their own.
   const OWN_ICON = new Set(['exe', 'lnk', 'ico', 'url', 'cur', 'ani', 'scr', 'cpl', 'msc', 'appref-ms', 'website']);
-  const shellCache = new Map(); // key -> data URL, or null when Windows has none
+  const shellCache = createBudgetCache(1024, 8 * 1024 * 1024, imageWeight);
   const shellPending = new Map();
   function shellKey(p, px, ext) { return ext && !OWN_ICON.has(ext) ? `.${ext}|${px}` : `${norm(p)}|${px}`; }
   // `ext` is set for files; folders, drives and shell places pass none.
@@ -789,11 +854,10 @@
     if (shellCache.has(k)) return shellCache.get(k);
     // Files of one type share a single request.
     if (!shellPending.has(k)) {
-      shellPending.set(k, api.shellIcon(p, Math.min(256, px * 2)).then((u) => {
-        shellCache.set(k, u || null);
-        shellPending.delete(k);
-        return u || null;
-      }));
+      shellPending.set(k, scheduleImageLoad(() => api.shellIcon(p, Math.min(256, px * 2))).then((u) => {
+        if (u !== undefined) shellCache.set(k, u || null);
+        return u;
+      }).finally(() => shellPending.delete(k)));
     }
     return shellPending.get(k);
   }
@@ -863,9 +927,15 @@
     const key = thumbKey(e, px);
     let url = thumbCache.get(key);
     if (url === undefined) {
-      url = await api.thumb(p, Math.min(512, px * 2));
-      if (!url && WEB_IMAGES.has(e.ext) && (e.size || 0) < 40e6) url = P.fileUrl(p);
-      thumbCache.set(key, url || null);
+      if (!thumbPending.has(key)) {
+        thumbPending.set(key, scheduleImageLoad(() => el.isConnected ? api.thumb(p, Math.min(512, px * 2)) : undefined)
+          .then((value) => {
+            if (value !== undefined) thumbCache.set(key, value || null);
+            return value;
+          }).finally(() => thumbPending.delete(key)));
+      }
+      url = await thumbPending.get(key);
+      if (!el.isConnected || url === undefined) return;
     }
     if (!url && winIcons()) {
       const icon = await shellIconUrl(p, px, e.ext || '.');
@@ -1106,6 +1176,7 @@
   async function renderView(animate) {
     if (G.renaming) return;
     const mode = viewMode();
+    if (mode !== 'gallery' || !state.entries.length) window.Preview.release($('.g-media', view));
     document.body.classList.toggle('pane-open', !!paneVisible());
     syncColumnPane(mode === 'columns' && !!prefs.colPreview);
     view._v = null;
@@ -1274,6 +1345,7 @@
     if (preview._key !== key) {
       preview._key = key;
       nativeHide();
+      window.Preview.release($('.cp-media', preview));
       preview.innerHTML = shown ? previewCard(shown) : multi ? multiCard(multi) : '<div class="pv-hint">選取檔案即可預覽</div>';
       if (shown) {
         fillPreview($('.cp-media', preview), shown);
@@ -1310,6 +1382,7 @@
     if (on) return;
     if (native.el && columnPreview.contains(native.el)) nativeHide();
     columnPreview._key = undefined;
+    window.Preview.release(columnPreview.querySelector('.cp-media'));
     columnPreview.innerHTML = '';
   }
 
@@ -1473,7 +1546,7 @@
     const slides = !e.isDir && /^(ppt|pptx|pptm|pps|ppsx|ppsm|pot|potx|potm)$/i.test(e.ext);
     const fallback = () => window.Preview.fill(media, e, { helpers: previewHelpers, slideThumbnail: slides });
     if (slides) {
-      media._tok = (media._tok || 0) + 1;
+      window.Preview.release(media);
       media.innerHTML = '<div class="pv-kind">正在載入投影片預覽…</div>';
       media.dataset.kind = 'slide-loading';
     } else {
@@ -1527,7 +1600,7 @@
       if (slides) await fallback();
       return;
     }
-    media._tok = (media._tok || 0) + 1;
+    window.Preview.release(media);
     media.dataset.kind = 'native';
     trackNative();
   }
@@ -1623,6 +1696,7 @@
     const key = `${cur.path}|${cur.mtime}|${cur.size}`;
     const kept = view._gKey === key ? $('.g-stage', view) : null;
     view._gKey = key;
+    if (!kept) window.Preview.release($('.g-media', view));
     view.className = 'gallery';
     view.innerHTML = `
       <div class="g-stage">${cur.isDir ? `<div class="hero">${fileIco(cur, 128)}</div>` : '<div class="cp-media g-media"></div>'}</div>
@@ -2529,18 +2603,6 @@
     startNativeDrag(paths);
   });
 
-  // Read ahead for responsive spring-loaded folders: the visible
-  // folders (and the levels below) are read ahead when the mouse goes down on an
-  // item. The drag itself starts at once (waiting for that read let the mouse
-  // come up before it began, and the drag went nowhere).
-  let readAheadAt = 0;
-  content.addEventListener('pointerdown', (ev) => {
-    if (ev.button !== 0 || !api.listMany || !itemFromEl(ev.target) || Date.now() - readAheadAt < 3000) return;
-    readAheadAt = Date.now();
-    const shown = inColumnsMode() ? state.colLists.flat() : state.entries;
-    const dirs = [...new Set(shown.filter((e) => e.isDir && !isVirtual(e)).map((e) => e.path))].slice(0, 300);
-    if (dirs.length) api.listMany(dirs, 3).then((ahead) => { for (const [dir, entries] of ahead) dirCache.set(dir, { entries }); });
-  });
   async function startNativeDrag(paths) {
     G.dragActive = true;
     try { await api.startDrag(paths); } finally { G.dragActive = false; }
@@ -2725,6 +2787,7 @@
     let ok = false;
     try { ok = (await u.run()) !== false; } catch { ok = false; }
     dirCache.clear();
+    if (typeof treeAttempted !== 'undefined') treeAttempted.clear();
     await refresh(true);
     toast(ok ? `已復原${u.label}` : `無法完全復原${u.label}`);
   }
@@ -3969,7 +4032,7 @@
     const on = !!paneVisible();
     document.body.classList.toggle('pane-open', on);
     $('#btn-preview').classList.toggle('on', inColumnsMode() ? !!prefs.colPreview : !!prefs.previewPane);
-    if (!on) { clearTimeout(paneTimer); if (paneShown) { const media = $('#pv-media'); if (native.el === media) nativeHide(); media._tok = (media._tok || 0) + 1; media.innerHTML = ''; paneShown = null; } return; }
+    if (!on) { clearTimeout(paneTimer); if (paneShown) { const media = $('#pv-media'); if (native.el === media) nativeHide(); window.Preview.release(media); paneShown = null; } return; }
     clearTimeout(paneTimer);
     paneTimer = setTimeout(renderPane, 90);
   }
@@ -3981,14 +4044,13 @@
   // Photo, video and music details (size in pixels, date taken, camera, length…),
   // as Explorer's details pane shows them; added under `after` once read, if
   // `current()` still says the same file is shown.
-  const mediaCache = new Map();
+  const mediaCache = createBudgetCache(300, 2 * 1024 * 1024, (rows, key) => 2 * (JSON.stringify(rows).length + key.length));
   async function addMediaInfo(after, e, current) {
     if (!api.mediaInfo || e.isDir || !['image', 'video', 'audio'].includes(I.category(e.ext))) return;
     const key = `${e.path}|${e.mtime}`;
     let rows = mediaCache.get(key);
     if (!rows) {
       rows = await api.mediaInfo(e.path);
-      if (mediaCache.size > 300) mediaCache.clear();
       mediaCache.set(key, rows);
     }
     if (!rows.length || !current() || !after.isConnected) return;
@@ -4030,7 +4092,7 @@
     }
     paneShown = null;
     nativeHide();
-    media._tok = (media._tok || 0) + 1;
+    window.Preview.release(media);
     if (sel.length > 1) {
       const files = sel.filter((e) => !e.isDir);
       const total = files.reduce((n, e) => n + (e.size || 0), 0);
@@ -4139,7 +4201,7 @@
       anim.onfinish = () => {
         if (this.isOpen) return;
         root.hidden = true;
-        $('#ql-body').innerHTML = ''; // stops playing media
+        window.Preview.release($('#ql-body'));
         this.current = null;
       };
     },

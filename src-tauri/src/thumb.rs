@@ -2,10 +2,50 @@
 //! file's icon when no thumbnail provider exists. Other platforms return None
 //! and the UI falls back to loading images directly.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 
-static CACHE: Mutex<Option<HashMap<String, Option<String>>>> = Mutex::new(None);
+struct ThumbnailCache {
+    entries: HashMap<String, Option<String>>,
+    order: VecDeque<String>,
+    bytes: usize,
+    byte_limit: usize,
+    entry_limit: usize,
+}
+
+impl ThumbnailCache {
+    fn new(byte_limit: usize, entry_limit: usize) -> Self {
+        Self { entries: HashMap::new(), order: VecDeque::new(), bytes: 0, byte_limit, entry_limit }
+    }
+    fn weight(key: &str, value: &Option<String>) -> usize {
+        key.len() * 2 + value.as_ref().map_or(0, String::len) + 128
+    }
+    fn get(&mut self, key: &str) -> Option<Option<String>> {
+        let value = self.entries.get(key)?.clone();
+        self.order.retain(|k| k != key);
+        self.order.push_back(key.to_owned());
+        Some(value)
+    }
+    fn insert(&mut self, key: String, value: Option<String>) {
+        let weight = Self::weight(&key, &value);
+        if weight > self.byte_limit || self.entry_limit == 0 { return; }
+        if let Some(old) = self.entries.remove(&key) {
+            self.bytes -= Self::weight(&key, &old);
+            self.order.retain(|k| k != &key);
+        }
+        while self.bytes + weight > self.byte_limit || self.entries.len() >= self.entry_limit {
+            let Some(old_key) = self.order.pop_front() else { break; };
+            if let Some(old) = self.entries.remove(&old_key) {
+                self.bytes -= Self::weight(&old_key, &old);
+            }
+        }
+        self.bytes += weight;
+        self.order.push_back(key.clone());
+        self.entries.insert(key, value);
+    }
+}
+static CACHE: Mutex<Option<ThumbnailCache>> = Mutex::new(None);
+fn new_cache() -> ThumbnailCache { ThumbnailCache::new(32 * 1024 * 1024, 512) }
 
 /// `icon_only` asks for the icon Explorer shows (e.g. a folder's own icon,
 /// including custom desktop.ini icons) rather than a content preview.
@@ -19,16 +59,11 @@ pub fn content_thumbnail(path: &str, size: i32) -> Option<String> {
 
 fn cached_thumbnail(path: &str, size: i32, icon_only: bool, content_only: bool) -> Option<String> {
     let key = format!("{path}|{size}|{icon_only}|{content_only}");
-    if let Some(hit) = CACHE.lock().unwrap().get_or_insert_with(HashMap::new).get(&key) {
-        return hit.clone();
+    if let Some(hit) = CACHE.lock().unwrap().get_or_insert_with(new_cache).get(&key) {
+        return hit;
     }
-    let value = platform_thumbnail(path, size, icon_only, content_only);
-    let mut cache = CACHE.lock().unwrap();
-    let map = cache.get_or_insert_with(HashMap::new);
-    if map.len() > 4000 {
-        map.clear();
-    }
-    map.insert(key, value.clone());
+    let value = platform_thumbnail(path, size.clamp(16, 1024), icon_only, content_only);
+    CACHE.lock().unwrap().get_or_insert_with(new_cache).insert(key, value.clone());
     value
 }
 
@@ -55,12 +90,18 @@ fn platform_thumbnail(path: &str, size: i32, icon_only: bool, content_only: bool
         DeleteObject, GetDC, GetDIBits, GetObjectW, ReleaseDC, BITMAP, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
         DIB_RGB_COLORS, HGDIOBJ,
     };
-    use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
     use windows::Win32::UI::Shell::{IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY, SIIGBF_THUMBNAILONLY};
 
+    struct ComLease(bool);
+    impl Drop for ComLease {
+        fn drop(&mut self) {
+            if self.0 { unsafe { CoUninitialize(); } }
+        }
+    }
     unsafe {
-        // Each worker thread needs COM; repeated calls on the same thread are harmless.
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        // Both S_OK and S_FALSE require a matching CoUninitialize.
+        let _com = ComLease(CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok());
         let wide: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
         let factory: IShellItemImageFactory = SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None).ok()?;
         let flags = SIIGBF_BIGGERSIZEOK | if content_only {
@@ -76,7 +117,7 @@ fn platform_thumbnail(path: &str, size: i32, icon_only: bool, content_only: bool
         let mut bm = BITMAP::default();
         let got = GetObjectW(obj, std::mem::size_of::<BITMAP>() as i32, Some(&mut bm as *mut _ as *mut c_void));
         let (w, h) = (bm.bmWidth, bm.bmHeight);
-        if got == 0 || w <= 0 || h <= 0 {
+        if got == 0 || w <= 0 || h <= 0 || w > 2048 || h > 2048 {
             let _ = DeleteObject(obj);
             return None;
         }
@@ -119,6 +160,20 @@ fn platform_thumbnail(_path: &str, _size: i32, _icon_only: bool, _content_only: 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn thumbnail_cache_stays_within_byte_and_entry_limits() {
+        let mut cache = super::ThumbnailCache::new(4096, 4);
+        for i in 0..1000 {
+            cache.insert(i.to_string(), Some("x".repeat(1024)));
+            assert!(cache.bytes <= 4096);
+            assert!(cache.entries.len() <= 4);
+        }
+        assert!(cache.get("999").is_some());
+        assert!(cache.get("0").is_none());
+        cache.insert("huge".into(), Some("x".repeat(8192)));
+        assert!(cache.get("huge").is_none());
+    }
+
     #[test]
     fn encodes_png_data_url() {
         let url = super::encode_png(&[255, 0, 0, 255], 1, 1).unwrap();

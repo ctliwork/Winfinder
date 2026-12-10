@@ -126,34 +126,49 @@
   // The slower lookups for the files looked at last and the ones next to them
   // (see prefetch), so stepping back and forth through a folder is instant.
   const memo = new Map();
+  const MEMO_BYTES = 24 * 1024 * 1024;
+  let memoBytes = 0;
+  function dropMemo(key) {
+    const item = memo.get(key);
+    if (!item) return;
+    memoBytes -= item.bytes;
+    memo.delete(key);
+  }
+  function trimMemo() {
+    while (memo.size > 24 || memoBytes > MEMO_BYTES) dropMemo(memo.keys().next().value);
+  }
   function once(kind, e, load) {
     const key = `${kind}|${e.path}|${e.mtime}|${e.size}`;
-    let p = memo.get(key);
-    if (!p) {
-      p = load().catch(() => null);
-      memo.set(key, p);
-      if (memo.size > 60) memo.delete(memo.keys().next().value);
+    let item = memo.get(key);
+    if (item) {
+      memo.delete(key);
+      memo.set(key, item);
+      return item.promise;
     }
-    return p;
+    item = { bytes: 0 };
+    item.promise = Promise.resolve().then(load).catch(() => null).then((value) => {
+      if (memo.get(key) === item) {
+        item.bytes = 2 * (key.length + (typeof value === 'string' ? value.length : (JSON.stringify(value) || '').length));
+        memoBytes += item.bytes;
+        trimMemo();
+      }
+      return value;
+    });
+    memo.set(key, item);
+    trimMemo();
+    return item.promise;
   }
-  // Big photos (phone and camera pictures) take a while to read and decode;
-  // Windows usually has a thumbnail cached, which is shown first.
-  const BIG_IMAGE = 1.5e6;
-  const bigPhoto = (e) => WEB_IMAGES.has(e.ext) && (e.size || 0) >= BIG_IMAGE && e.ext !== 'gif' && e.ext !== 'svg';
-  const decoded = (e, url) => once('full', e, () => { const img = new Image(); img.src = url; return img.decode().then(() => url); });
   const richOf = (e) => once('rich', e, () => api.richPreview(e.path));
   const textOf = (e) => once('text', e, () => api.readText(e.path));
   const thumbOf = (e) => once('thumb', e, () => api.thumb(e.path, 1024));
   // Fonts: loaded under a name of their own, then shown with sample text.
   const WEB_FONTS = new Set(['ttf', 'otf', 'woff', 'woff2']);
   let fontSeq = 0;
-  const fontOf = (e, url) => once('font', e, async () => {
+  async function fontOf(url) {
     const family = `pv-font-${++fontSeq}`;
     const face = new FontFace(family, `url("${url}")`);
-    await face.load();
-    document.fonts.add(face);
-    return family;
-  });
+    try { await face.load(); return face; } catch { return null; }
+  }
   function fontSample(e, family) {
     const name = esc(e.name.replace(/\.[^.]+$/, ''));
     const line = (px, text) => `<div class="pf-line" style="font-size:${px}px"><span class="pf-px">${px}</span>${text}</div>`;
@@ -170,13 +185,11 @@
   function prefetch(e, h) {
     if (!e || e.isDir) return;
     const cat = I.category(e.ext);
-    if (bigPhoto(e)) { thumbOf(e); decoded(e, h.fileUrl(e.path)); return; }
-    if (WEB_IMAGES.has(e.ext)) { new Image().src = h.fileUrl(e.path); return; }
-    if (cat === 'video' || cat === 'audio' || e.ext === 'pdf') return;
-    if (WEB_FONTS.has(e.ext)) { fontOf(e, h.fileUrl(e.path)); return; }
-    if (RICH.has(e.ext) && api.richPreview) { richOf(e); return; }
-    if (isTexty(e)) { if ((e.size || 0) < 50e6) textOf(e); return; }
-    if (!(h.icon?.(e) && !h.canThumb(e))) thumbOf(e);
+    // Never decode neighbouring photos, fonts, multimedia or Office files
+    // speculatively. A slow provider must not compete with the selected file.
+    if (WEB_IMAGES.has(e.ext) || WEB_FONTS.has(e.ext) || RICH.has(e.ext) ||
+        cat === 'video' || cat === 'audio' || e.ext === 'pdf') return;
+    if (isTexty(e) && (e.size || 0) < 256 * 1024) textOf(e);
   }
 
   function infoCard(e, h, extra = '') {
@@ -185,10 +198,26 @@
       <div class="pv-kind">${esc(I.kindLabel(e))}${e.isDir ? '' : ` — ${h.fmtSize(e.size)}`}</div>${extra}</div>`;
   }
 
-  async function fill(el, e, { autoplay = false, helpers: h, slideThumbnail = false }) {
-    const token = (el._tok = (el._tok || 0) + 1);
-    const alive = () => el._tok === token;
+  function release(el) {
+    if (!el) return;
+    el._tok = (el._tok || 0) + 1;
+    el._zoomAbort?.abort();
+    el._zoomAbort = null;
+    el._zoom = null;
+    if (el._fontFace) { document.fonts.delete(el._fontFace); el._fontFace = null; }
+    for (const media of el.querySelectorAll?.('video, audio') || []) {
+      media.pause();
+      media.removeAttribute('src');
+      media.load();
+    }
+    for (const img of el.querySelectorAll?.('img') || []) img.removeAttribute('src');
     el.innerHTML = '';
+  }
+
+  async function fill(el, e, { autoplay = false, helpers: h, slideThumbnail = false }) {
+    release(el);
+    const token = el._tok;
+    const alive = () => el._tok === token && el.isConnected !== false;
     el.dataset.kind = '';
     const set = (html, kind) => { if (alive()) { el.innerHTML = html; el.dataset.kind = kind; h.after?.(el); zoomable(el); } };
     const cat = I.category(e.ext);
@@ -221,21 +250,7 @@
     }
 
     const url = h.fileUrl(e.path);
-    if (bigPhoto(e)) {
-      // Whichever is ready first, Windows' thumbnail or the photo itself; then the photo in its place.
-      const full = decoded(e, url);
-      const quick = await Promise.race([full, thumbOf(e)]);
-      if (!alive()) return;
-      set(`<img src="${quick || url}" draggable="false">`, 'media');
-      if (quick && quick !== url) {
-        full.then((u) => {
-          const img = el.querySelector(':scope > img');
-          if (u && alive() && img) img.src = u;
-        });
-      }
-      return;
-    }
-    if (WEB_IMAGES.has(e.ext)) return set(`<img src="${url}" draggable="false">`, 'media');
+    if (WEB_IMAGES.has(e.ext)) return set(`<img src="${url}" decoding="async" draggable="false">`, 'media');
     if (cat === 'video' && PLAYABLE_VIDEO.has(e.ext)) {
       return set(`<video src="${url}" controls ${autoplay ? 'autoplay' : 'muted'} playsinline></video>`, 'media');
     }
@@ -244,9 +259,13 @@
     }
     if (e.ext === 'pdf') return set(`<iframe src="${url}"></iframe>`, 'frame');
     if (WEB_FONTS.has(e.ext)) {
-      const family = await fontOf(e, url);
+      const face = await fontOf(url);
       if (!alive()) return;
-      if (family) return set(fontSample(e, family), 'doc');
+      if (face) {
+        document.fonts.add(face);
+        el._fontFace = face;
+        return set(fontSample(e, face.family), 'doc');
+      }
     }
 
     if (RICH.has(e.ext) && api.richPreview) {
@@ -284,6 +303,9 @@
     const media = el.querySelector(':scope > img, :scope > video');
     const doc = el.querySelector('.pv-scroll');
     if (!media && !doc) return;
+    const controller = new AbortController();
+    el._zoomAbort = controller;
+    const { signal } = controller;
     let z = 1; let x = 0; let y = 0;
     const bar = document.createElement('div');
     bar.className = media?.tagName === 'VIDEO' ? 'zbar top' : 'zbar'; // a video's own controls are at the bottom
@@ -323,8 +345,8 @@
     bar.addEventListener('click', (ev) => {
       const b = ev.target.closest('[data-z]');
       if (b) step(Number(b.dataset.z));
-    });
-    bar.addEventListener('mousedown', (ev) => ev.stopPropagation());
+    }, { signal });
+    bar.addEventListener('mousedown', (ev) => ev.stopPropagation(), { signal });
     el.addEventListener('wheel', (ev) => {
       if (!el.contains(bar)) return; // content was replaced
       if (!media && !ev.ctrlKey) return; // documents scroll normally
@@ -333,12 +355,12 @@
       // A mouse-wheel notch is one 25% step; touchpads send small deltas.
       const f = Math.abs(ev.deltaY) >= 50 ? (ev.deltaY < 0 ? 1.25 : 0.8) : Math.exp(-ev.deltaY * 0.01);
       zoomTo(z * f, px, py);
-    }, { passive: false });
+    }, { passive: false, signal });
     if (!media) return;
     media.addEventListener('dblclick', (ev) => {
       const [px, py] = rel(ev);
       zoomTo(z > 1 ? 1 : 2, px, py);
-    });
+    }, { signal });
     media.addEventListener('mousedown', (ev) => {
       if (z <= 1 || ev.button !== 0) return;
       ev.preventDefault();
@@ -351,10 +373,10 @@
         window.removeEventListener('mousemove', move);
         window.removeEventListener('mouseup', up);
       };
-      window.addEventListener('mousemove', move);
-      window.addEventListener('mouseup', up);
-    });
+      window.addEventListener('mousemove', move, { signal });
+      window.addEventListener('mouseup', up, { signal });
+    }, { signal });
   }
 
-  window.Preview = { fill, prefetch, markdown, parseDelimited };
+  window.Preview = { fill, release, prefetch, markdown, parseDelimited };
 })();

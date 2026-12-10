@@ -28,7 +28,7 @@ test('[IT-020/CHG-009] an old availability response cannot replace the selected 
     api: { previewShow: async (path) => { shown.push(path); return true; } },
     prefetchAround() {}, nativeWanted: () => true, nativeAvailable: (ext) => checks.get(ext).promise,
     nativeRects: () => ({ host: {}, inner: {} }), isDark: () => true, trackNative() {},
-    window: { Preview: { fill() {} } } });
+    window: { Preview: { release(media) { media._tok = (media._tok || 0) + 1; media.innerHTML = ''; }, fill() {} } } });
   vm.runInContext(fn('fillPreview'), context);
   const media = () => ({ isConnected: true, dataset: {}, prepend() {}, querySelector: () => null });
   const first = context.fillPreview(media(), { path: 'old.pptx', ext: 'pptx' });
@@ -56,7 +56,7 @@ test('[IT-022/CHG-009] hiding during handler discovery prevents the pending prev
     api: { previewHide() {}, previewShow: async (path) => { shown.push(path); return true; } },
     cancelAnimationFrame() {}, prefetchAround() {}, nativeWanted: () => true,
     nativeAvailable: () => availability.promise, nativeRects: () => ({ host: {}, inner: {} }),
-    isDark: () => true, trackNative() {}, window: { Preview: { fill() {} } } });
+    isDark: () => true, trackNative() {}, window: { Preview: { release(media) { media._tok = (media._tok || 0) + 1; media.innerHTML = ''; }, fill() {} } } });
   vm.runInContext(fn('fillPreview') + '\n' + fn('nativeHide'), context);
   const media = { isConnected: true, dataset: {} };
   const pending = context.fillPreview(media, { path: 'closed.pptx', ext: 'pptx' });
@@ -71,7 +71,7 @@ test('[IT-023/CHG-009] a native failure is labelled as fallback without discardi
     api: { previewShow: async () => 'DO_PREVIEW 0x80070005' }, prefetchAround() {},
     nativeWanted: () => true, nativeAvailable: async () => true,
     nativeRects: () => ({ host: {}, inner: {} }), isDark: () => true,
-    trackNative() {}, window: { Preview: { fill() {} } } });
+    trackNative() {}, window: { Preview: { release(media) { media._tok = (media._tok || 0) + 1; media.innerHTML = ''; }, fill() {} } } });
   vm.runInContext(fn('fillPreview'), context);
   const media = { isConnected: true, dataset: {} };
   await context.fillPreview(media, { path: 'failed.pptx', ext: 'pptx' });
@@ -120,7 +120,7 @@ test('[IT-026/CHG-009] showing a preview waits until the previous native host is
     api: { previewHide: () => hidden.promise, previewShow: async (path) => { shown.push(path); return true; } },
     prefetchAround() {}, nativeWanted: () => true, nativeAvailable: async () => true,
     nativeRects: () => ({ host: {}, inner: {} }), isDark: () => true,
-    trackNative() {}, window: { Preview: { fill() {} } } });
+    trackNative() {}, window: { Preview: { release(media) { media._tok = (media._tok || 0) + 1; media.innerHTML = ''; }, fill() {} } } });
   vm.runInContext(fn('fillPreview'), context);
   const pending = context.fillPreview({ isConnected: true, dataset: {} }, { path: 'current.pptx', ext: 'pptx' });
   await new Promise((resolve) => setImmediate(resolve));
@@ -135,7 +135,7 @@ test('[IT-027/BUG-014] right pane prioritizes the PowerPoint handler and uses a 
     api: { previewShow: async () => { events.push('native'); return 'DO_PREVIEW 0x80070005'; } },
     prefetchAround() {}, nativeWanted: () => true, nativeAvailable: async () => true,
     nativeRects: () => ({ host: {}, inner: {} }), isDark: () => true, trackNative() {},
-    window: { Preview: { fill: async (_media, _entry, options) => events.push(options.slideThumbnail ? 'slide-thumbnail' : 'text') } } });
+    window: { Preview: { release(media) { media._tok = (media._tok || 0) + 1; media.innerHTML = ''; }, fill: async (_media, _entry, options) => events.push(options.slideThumbnail ? 'slide-thumbnail' : 'text') } } });
   vm.runInContext(fn('fillPreview'), context);
   await context.fillPreview({ isConnected: true, dataset: {}, id: 'pv-media' }, { path: 'slides.pptx', ext: 'pptx' });
   assert.deepEqual(events, ['native', 'slide-thumbnail']);
@@ -146,7 +146,7 @@ test('[IT-028/BUG-014] right pane never extracts slide text before a successful 
   const context = createContext({ native: { gen: 0 }, previewHelpers: {},
     api: { previewShow: async () => true }, prefetchAround() {}, nativeWanted: () => true,
     nativeAvailable: async () => true, nativeRects: () => ({ host: {}, inner: {} }), isDark: () => true,
-    trackNative() {}, window: { Preview: { fill: () => { filled++; } } } });
+    trackNative() {}, window: { Preview: { release(media) { media._tok = (media._tok || 0) + 1; media.innerHTML = ''; }, fill: () => { filled++; } } } });
   vm.runInContext(fn('fillPreview'), context);
   const media = { isConnected: true, dataset: {}, id: 'pv-media' };
   await context.fillPreview(media, { path: 'slides.pptx', ext: 'pptx' });
@@ -182,7 +182,7 @@ test('[IT-030/BUG-014] the rightmost column uses the slide image instead of extr
   const options = [];
   const context = createContext({ native: { gen: 0 }, previewHelpers: {}, api: {},
     prefetchAround() {}, nativeWanted: () => false,
-    window: { Preview: { fill: (_media, _entry, optionsUsed) => options.push(optionsUsed) } } });
+    window: { Preview: { release(media) { media._tok = (media._tok || 0) + 1; media.innerHTML = ''; }, fill: (_media, _entry, optionsUsed) => options.push(optionsUsed) } } });
   vm.runInContext(fn('fillPreview'), context);
   await context.fillPreview({ isConnected: true, dataset: {} }, { path: 'slides.pptx', ext: 'pptx' });
   assert.equal(options.length, 1);
@@ -199,7 +199,7 @@ test('[IT-031/BUG-014] column previews load when the slide column scrolls into v
     nativeRects: () => visible ? { host: {}, inner: {} } : null,
     requestAnimationFrame: (callback) => frames.push(callback),
     performance: { now: () => 0 }, isDark: () => true, trackNative() {},
-    window: { Preview: { fill() {} } } });
+    window: { Preview: { release(media) { media._tok = (media._tok || 0) + 1; media.innerHTML = ''; }, fill() {} } } });
   vm.runInContext(fn('fillPreview'), context);
   const media = { isConnected: true, dataset: {} };
   const pending = context.fillPreview(media, { path: 'slides.pptx', ext: 'pptx' });
@@ -223,7 +223,7 @@ test('[IT-032/BUG-015] a hung native preview stops loading and cannot overwrite 
     api: { previewHide: async (gen) => hidden.push(gen), previewShow: () => pendingShow.promise },
     prefetchAround() {}, nativeWanted: () => true, nativeAvailable: async () => true,
     nativeRects: () => ({ host: {}, inner: {} }), isDark: () => true, trackNative: () => { tracked++; },
-    window: { Preview: { fill: (media) => { media.dataset.kind = 'media'; } } } });
+    window: { Preview: { release(media) { media._tok = (media._tok || 0) + 1; media.innerHTML = ''; }, fill: (media) => { media.dataset.kind = 'media'; } } } });
   vm.runInContext(fn('fillPreview'), context);
   const media = { isConnected: true, dataset: {} };
   const pending = context.fillPreview(media, { path: 'slides.pptx', ext: 'pptx' });
@@ -259,4 +259,38 @@ test('[IT-033/BUG-015] a hung slide thumbnail resolves to an unavailable preview
   await pending;
   assert.match(pane.innerHTML, /無法顯示投影片版面/);
   assert.equal(pane.dataset.kind, 'info');
+});
+
+test('[IT-051/BUG-022] repeated previews remove old zoom listeners and release media', async () => {
+  const preview = fs.readFileSync(new URL('../renderer/preview.js', import.meta.url), 'utf8');
+  const target = () => ({
+    addEventListener() {}, removeEventListener() {}, classList: { toggle() {}, remove() {} },
+    querySelector: () => ({}), style: {},
+  });
+  const image = { ...target(), tagName: 'IMG', removeAttribute() {} };
+  const video = { ...target(), tagName: 'VIDEO', pause() { paused++; }, removeAttribute() {}, load() { unloaded++; } };
+  let paused = 0, unloaded = 0;
+  const pane = { ...target(), dataset: {}, isConnected: true,
+    querySelector: (selector) => selector.includes('img') ? image : null,
+    querySelectorAll: (selector) => selector.includes('video') ? [video] : [image],
+    appendChild() {},
+  };
+  const context = createContext({
+    AbortController, document: { createElement: target },
+    window: { Icons: { esc: String, category: () => 'image' }, fsApi: {} },
+  });
+  vm.runInContext(preview, context);
+  for (let i = 0; i < 100; i++) {
+    const previous = pane._zoomAbort;
+    await context.window.Preview.fill(pane, { ext: 'png', path: 'photo-' + i }, { helpers: { fileUrl: String } });
+    if (previous) assert.equal(previous.signal.aborted, true);
+    assert.equal(pane._zoomAbort.signal.aborted, false);
+  }
+  const last = pane._zoomAbort;
+  context.window.Preview.release(pane);
+  assert.equal(last.signal.aborted, true);
+  assert.equal(pane._zoom, null);
+  assert.equal(pane.innerHTML, '');
+  assert.equal(paused, 101);
+  assert.equal(unloaded, 101);
 });
