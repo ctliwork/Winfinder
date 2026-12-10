@@ -46,3 +46,5 @@ CHG-009 第一切片已通過 [RUN-005](sdlc/test/reports/RUN-005.md)：原生�
 [RUN-019](sdlc/test/reports/RUN-019.md)：終端機右鍵單次貼上與完整 Windows 回歸。
 
 [v0.3.68 更新說明](sdlc/releases/v0.3.68.md)：非功能性穩定性修正、終端機關閉確認、IME 游標與右鍵單次貼上已發布。
+
+[RUN-020](sdlc/test/reports/RUN-020.md)：CHG-026 路徑列上移與 Windows 完整回歸驗證。
