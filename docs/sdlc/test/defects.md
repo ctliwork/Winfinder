@@ -156,5 +156,5 @@
 - 根因：`renderColumns` 將 `.col-preview` 插入 `#view` 的水平 flex 容器，CSS `flex: 1; min-width: 160px` 使預覽只能使用剩餘寬度；原生預覽的裁切同時依賴 `#content`。
 - 修正：將預覽獨立為 `#content` 的同層窗格，沿用 `paneW` 和分隔線；增加資料夾時只移動檔案區。關閉預覽或切換模式時取消相關原生預覽請求。
 - IT-035、036 在修正前失敗，修正後通過。IT-037、038 驗證欄位定位與取消；ST-019 驗證 Windows 實際視窗六層資料夾、調整寬度、手動捲動及預覽切換。
-- 證據：[RUN-011](reports/RUN-011.md)；完整 Windows UI 驗證待 CI 結果。
+- 證據：[RUN-011](reports/RUN-011.md)；狀態：VERIFIED（RUN-011，自動化範圍）；[Windows CI](https://github.com/ctliwork/Winfinder/actions/runs/48451996800) 全部通過。
 - 異動：CHG-015。
