@@ -369,6 +369,48 @@ try {
   assert.equal(await page.locator('#path-input').count(), 0, 'Escape restores breadcrumb mode');
   report.push({ name: 'top-address-bar-navigation', passed: true });
   console.log('TOP_PATHBAR_PASS');
+  // [ST-034/CHG-027] Long paths fold their middle levels and expand on resize.
+  const longNames = Array.from({ length: 5 }, (_, i) => 'Overflow-' + (i + 1) + '-long-folder-name');
+  const longPath = path.join(files, ...longNames);
+  fs.mkdirSync(longPath, { recursive: true });
+  await page.keyboard.press('Control+l');
+  await page.locator('#path-input').fill(longPath);
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(p => document.querySelector('#pathbar .crumb:last-child')?.dataset.path?.toLowerCase() === p.toLowerCase(), longPath);
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 680, height: 740, deviceScaleFactor: 1, mobile: false });
+  await page.locator('#pathbar .path-overflow').waitFor({ state: 'visible' });
+  await page.waitForFunction(() => {
+    const bar = document.querySelector('#pathbar'), current = bar.querySelector('.crumb:last-child');
+    return innerWidth === 680 && current.getBoundingClientRect().right <= bar.getBoundingClientRect().right + 1;
+  });
+  const folded = await page.evaluate(() => {
+    const bar = document.querySelector('#pathbar'), crumbs = [...bar.querySelectorAll('.crumb[data-path]')];
+    const r = bar.getBoundingClientRect(), current = crumbs.at(-1).getBoundingClientRect();
+    return { root: !crumbs[0].hidden, current: !crumbs.at(-1).hidden,
+      currentFits: current.right <= r.right + 1,
+      separators: bar.querySelectorAll('.crumb-sep:not([hidden])').length,
+      visible: crumbs.filter(c => !c.hidden).length,
+      hidden: crumbs.filter(c => c.hidden).map(c => ({ path: c.dataset.path, label: c.textContent.trim() })) };
+  });
+  assert.ok(folded.root && folded.current && folded.currentFits && folded.hidden.length > 0, 'root and current stay visible');
+  assert.equal(folded.separators, folded.visible, 'no orphan separators in folded path');
+  assert.equal(await page.locator('#pathbar .crumb:last-child').getAttribute('title'), longPath);
+  await page.keyboard.press('Control+l');
+  assert.equal(await page.locator('#path-input').inputValue(), longPath);
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 2200, height: 740, deviceScaleFactor: 1, mobile: false });
+  assert.equal(await page.locator('#path-input').inputValue(), longPath, 'resize preserves active input');
+  await page.keyboard.press('Escape');
+  await page.locator('#pathbar .path-overflow').waitFor({ state: 'hidden' });
+  assert.equal(await page.locator('#pathbar .crumb[hidden]').count(), 0);
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 680, height: 740, deviceScaleFactor: 1, mobile: false });
+  await page.locator('#pathbar .path-overflow').waitFor({ state: 'visible' });
+  const target = folded.hidden.find(c => c.label.startsWith('Overflow-')) || folded.hidden.at(-1);
+  await page.locator('#pathbar .path-overflow').click();
+  await page.locator('#menu .mi').filter({ hasText: target.label }).click();
+  await page.waitForFunction(p => document.querySelector('#pathbar .crumb:last-child')?.dataset.path?.toLowerCase() === p.toLowerCase(), target.path);
+  await cdp.send('Emulation.clearDeviceMetricsOverride');
+  report.push({ name: 'breadcrumb-overflow', passed: true, hidden: folded.hidden.length });
+  console.log('BREADCRUMB_OVERFLOW_PASS');
   // [ST-031/BUG-022] Exercise real WebView2 preview lifecycle repeatedly.
   await cdp.send('HeapProfiler.collectGarbage');
   const heapBefore = await cdp.send('Runtime.getHeapUsage');

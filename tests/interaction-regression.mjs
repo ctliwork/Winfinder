@@ -313,3 +313,16 @@ test('[IT-052/BUG-022] native image queue limits parallel work and backlog', asy
   assert.equal(peak, 4);
   assert.equal(values.filter((x) => x === 'ok').length, 260);
 });
+
+test('[IT-054/CHG-027] breadcrumb overflow keeps root and longest fitting suffix', () => {
+  const ctx = vm.createContext({});
+  vm.runInContext(fn('breadcrumbStart'), ctx);
+  const start = ctx.breadcrumbStart;
+  assert.equal(start([60, 80, 80, 100], 400, 12, 28), 1);
+  assert.equal(start([60, 80, 80, 100], 310, 12, 28), 2);
+  assert.equal(start([60, 80, 80, 100], 220, 12, 28), 3);
+  assert.equal(start([60, 80, 80, 100], 100, 12, 28), 3, 'root and current survive even when labels must shrink');
+  assert.equal(start([60, 100], 80, 12, 28), 1, 'never hide root or current');
+  assert.equal(start([100], 50, 12, 28), 1);
+  assert.equal(start([60, 80, 80, 100], 400, 12, 28), 1, 'expanded window restores all levels');
+});

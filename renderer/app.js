@@ -2292,6 +2292,47 @@
     updatePane();
   }
 
+  // Keep the root and the longest suffix that fits. A value of 1 means
+  // every breadcrumb is visible; larger values hide [1, start).
+  function breadcrumbStart(widths, budget, separator, overflow) {
+    if (widths.length < 3 || widths.reduce((sum, w) => sum + w, 0) + (widths.length - 1) * separator <= budget) return 1;
+    let start = widths.length - 1;
+    let used = widths[0] + overflow + widths[start] + 2 * separator;
+    while (start > 2 && used + widths[start - 1] + separator <= budget) {
+      used += widths[--start] + separator;
+    }
+    return start;
+  }
+
+  function layoutPathbar() {
+    const bar = $('#pathbar');
+    if (!bar.clientWidth || bar.classList.contains('editing')) return;
+    const crumbs = $$('.crumb[data-path]', bar);
+    const overflow = $('.path-overflow', bar);
+    const overflowSep = $('.path-overflow-sep', bar);
+    if (!overflow || !crumbs.length) return;
+    const seps = $$('.crumb-sep:not(.path-overflow-sep)', bar);
+    // Measure all items in a single layout pass without flex shrink. Restore
+    // hidden state before paint, keeping the actual path and click targets.
+    bar.classList.add('measuring');
+    for (const el of [...crumbs, ...seps, overflow, overflowSep]) el.removeAttribute('hidden');
+    const style = getComputedStyle(bar);
+    const gap = parseFloat(style.columnGap) || 0;
+    const budget = bar.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    const widths = crumbs.map(el => el.getBoundingClientRect().width);
+    const separator = (seps[0]?.getBoundingClientRect().width || 0) + 2 * gap;
+    const start = breadcrumbStart(widths, budget, separator, overflow.getBoundingClientRect().width);
+    for (let i = 1; i < crumbs.length; i++) {
+      crumbs[i].hidden = i < start;
+      seps[i - 1].toggleAttribute('hidden', i < start);
+    }
+    overflow.hidden = start === 1;
+    overflowSep.toggleAttribute('hidden', start === 1);
+    overflow.setAttribute('aria-label', `顯示 ${start - 1} 個上層資料夾`);
+    bar.classList.remove('measuring');
+    bar.scrollLeft = 0;
+  }
+
   function renderPathbar() {
     const bar = $('#pathbar');
     if (bar.classList.contains('editing')) return;
@@ -2302,11 +2343,13 @@
     }
     if (state.cwd === HOME) { bar.innerHTML = `<span class="crumb">${folderIco(HOME, 16)}<span>常用</span></span>`; return; }
     const chain = ancestors(state.cwd, P.root(state.cwd));
-    const sep = '<svg class="crumb-sep" viewBox="0 0 10 10"><path d="M3.5 2l3 3-3 3"/></svg>';
+    const sep = (extra = '') => `<svg class="crumb-sep ${extra}" viewBox="0 0 10 10" aria-hidden="true"><path d="M3.5 2l3 3-3 3"/></svg>`;
     bar.innerHTML = chain.map((p, i) => `
-      <button class="crumb" data-path="${esc(p)}">${i === 0 ? shellIco(p, 16, I.drive()) : folderIco(p, 16)}<span>${esc(displayName(p))}</span></button>`).join(sep);
-    bar.scrollLeft = bar.scrollWidth;
+      <button class="crumb" data-path="${esc(p)}" title="${esc(p)}"${i === chain.length - 1 ? ' aria-current="location"' : ''}>${i === 0 ? shellIco(p, 16, I.drive()) : folderIco(p, 16)}<span>${esc(displayName(p))}</span></button>${i === 0 && chain.length > 1 ? sep('path-overflow-sep') + '<button type="button" class="path-overflow" title="顯示隱藏的上層資料夾" aria-haspopup="menu">⋯</button>' : ''}`).join(sep());
+    layoutPathbar();
   }
+
+  new ResizeObserver(layoutPathbar).observe($('#pathbar'));
 
   const freeCache = new Map();
   async function renderStatus() {
@@ -3094,13 +3137,14 @@
   // ---------- menus ----------
   const menuEl = $('#menu');
   let menuActions = [];
-  function openMenu(items, x, y) {
+  function openMenu(items, x, y, kind = '') {
+    menuEl.classList.toggle('path-menu', kind === 'path');
     menuActions = [];
     menuEl.innerHTML = items.map((it) => {
       if (it === '-') return '<div class="msep"></div>';
       if (it.html) return it.html;
       const idx = menuActions.push(it.action) - 1;
-      return `<div class="mi${it.disabled ? ' disabled' : ''}" data-a="${idx}">
+      return `<div class="mi${it.disabled ? ' disabled' : ''}" data-a="${idx}"${it.title ? ` title="${esc(it.title)}"` : ''}>
         <span class="check">${it.check ? '✓' : ''}</span><span>${esc(it.label)}</span>${it.kbd ? `<span class="kbd">${it.kbd}</span>` : ''}
       </div>`;
     }).join('');
@@ -3544,6 +3588,15 @@
   }
 
   $('#pathbar').addEventListener('click', (ev) => {
+    const overflow = ev.target.closest('.path-overflow');
+    if (overflow) {
+      const hidden = $('.crumb[data-path][hidden]', ev.currentTarget).map(el => el.dataset.path);
+      const rect = overflow.getBoundingClientRect();
+      if (hidden.length) openMenu(hidden.map(p => ({
+        label: displayName(p), title: p, action: () => navigate(p),
+      })), rect.left, rect.bottom + 3, 'path');
+      return;
+    }
     if (ev.target === ev.currentTarget) { editPath(); return; }
     const c = ev.target.closest('.crumb');
     if (c?.dataset.path) navigate(c.dataset.path);

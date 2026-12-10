@@ -50,3 +50,5 @@ CHG-009 第一切片已通過 [RUN-005](sdlc/test/reports/RUN-005.md)：原生�
 [RUN-020](sdlc/test/reports/RUN-020.md)：CHG-026 路徑列上移與 Windows 完整回歸驗證。
 
 [v0.3.69 更新說明](sdlc/releases/v0.3.69.md)：路徑列移至上方已發布。
+
+[CHG-027](sdlc/changes/CHG-027.md)：長路徑的自動中間折疊與隱藏父階導航。
