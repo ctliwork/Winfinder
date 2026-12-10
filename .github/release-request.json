@@ -1,6 +1,6 @@
 {
-  "request_id": "2026-12-10-top-address-bar",
-  "validation_run_id": 48501643551,
-  "validated_sha": "835c78a0458e26b1191a5ee4c979ed8e02e3b79c",
-  "notes": "路徑列由底部移至上方工具列正下方，底部保留狀態列。保留路徑編輯、麵包屑導航、拖放與預覽行為。\nWindows 完整回歸：55 項 JavaScript、41 項 Rust、三種主題及三種視窗寬度版面測試、Ctrl+L 路徑導航、原生右鍵及拖放均通過。"
+  "request_id": "2026-12-10-terminal-panel-ai-context",
+  "validation_run_id": 48566563910,
+  "validated_sha": "15e701324345aa132548bfe1ac8b66e02f2e249e",
+  "notes": "新增底部終端機面板：可在獨立分頁與底部面板間切換，調整高度、切換工作階段、收合或鎖定，保留既有 Claude Code／Codex CLI 工作階段。\nAI Coding 路徑插入：選取檔案／資料夾後按 Ctrl+Alt+I（可自訂），直接插入目前終端機且不自動送出。支援多選、目前資料夾與拖放。\n長路徑自動折疊：保留根目錄與目前資料夾，隱藏中間層級可展開導航。\n驗證：61 項 JavaScript、41 項 Rust，Windows 實際面板、快捷鍵、CLI、關窗、檔案操作、原生選單、預覽與拖曳完整回歸通過。"
 }
