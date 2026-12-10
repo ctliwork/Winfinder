@@ -55,4 +55,6 @@ CHG-009 第一切片已通過 [RUN-005](sdlc/test/reports/RUN-005.md)：原生�
 
 [RUN-021](sdlc/test/reports/RUN-021.md)：CHG-027 路徑列自動折疊、縮放及隱藏項目導航完整 Windows 回歸。
 
-[CHG-028](sdlc/changes/CHG-028.md)：底部終端機面板與 AI Coding 路徑快速插入（待 Windows 回歸）。
+[CHG-028](sdlc/changes/CHG-028.md)：底部終端機面板與 AI Coding 路徑快速插入。
+
+[RUN-022](sdlc/test/reports/RUN-022.md)：CHG-028 的 61 項 JavaScript 測試、Rust 及真實 Windows 完整回歸驗證。
