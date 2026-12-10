@@ -52,3 +52,5 @@ CHG-009 第一切片已通過 [RUN-005](sdlc/test/reports/RUN-005.md)：原生�
 [v0.3.69 更新說明](sdlc/releases/v0.3.69.md)：路徑列移至上方已發布。
 
 [CHG-027](sdlc/changes/CHG-027.md)：長路徑的自動中間折疊與隱藏父階導航。
+
+[RUN-021](sdlc/test/reports/RUN-021.md)：CHG-027 路徑列自動折疊、縮放及隱藏項目導航完整 Windows 回歸。
