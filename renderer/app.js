@@ -26,7 +26,7 @@
     showExt: true, foldersFirst: true, sizeBase: 1000, confirmTrash: false, autoUpdate: true, colPreview: true,
     rememberView: true, folderViews: {}, menuStyle: 'windows', calcSizes: false, smart: [], uiScale: 1, nativePreview: true,
     keepRunning: true, resetOnClose: true, runAtLogin: false,
-    terminalFont: 'Cascadia Mono', terminalFontSize: 13,
+    terminalFont: 'Cascadia Mono', terminalFontSize: 13, terminalPresentation: 'tab', terminalPanelHeight: 280, terminalContextShortcut: 'Ctrl+Alt+I',
   }, readPrefs());
   // Migrate the old 220px global default once; keep per-folder widths and
   // any other explicitly chosen global width.
@@ -74,6 +74,7 @@
   }
   let state = newTabState();
   const tabs = [state];
+  let panelTerm = null, panelOpen = false;
   // Bound derived caches by both count and estimated payload; active
   // directory listings remain complete, even when one folder is unusually large.
   function createBudgetCache(maxEntries, maxWeight, weigh, protect = () => false, retainNewest = false) {
@@ -1806,7 +1807,7 @@
       <div class="tab${t === state ? ' active' : ''}${shownTabs.has(t.id) ? '' : ' new'}${t.locked ? ' locked' : ''}" data-tab="${t.id}" title="${esc((t.locked ? '已鎖定 · ' : '') + (t.term ? `終端機：${t.term.dir}` : t.cwd === HOME ? '常用' : t.cwd || ''))}">
         ${t.term ? TERM_ICON : t.search.smart ? I.sidebar('smart') : !t.cwd ? I.sidebar('home') : folderIco(t.cwd, 16)}<span>${esc(tabTitle(t))}</span>${t.locked ? '<svg class="tab-lock" viewBox="0 0 16 16" aria-label="已鎖定"><rect x="4" y="7" width="8" height="6" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>' : ''}
       </div>`;
-    bar.innerHTML = `<div class="tab-group folder-tabs">${tabs.filter(t => !t.term).map(tabHtml).join('')}</div><div class="tab-group terminal-tabs">${tabs.filter(t => t.term).map(tabHtml).join('')}</div>`;
+    bar.innerHTML = `<div class="tab-group folder-tabs">${tabs.filter(t => !t.term).map(tabHtml).join('')}</div><div class="tab-group terminal-tabs">${(terminalPanelMode() ? [] : tabs.filter(t => t.term)).map(tabHtml).join('')}</div>`;
     [...bar.querySelectorAll('.tab-group')].forEach((group, i) => {
       group.scrollLeft = oldScroll[i] || 0;
       if (group.querySelector('.tab.new')) group.scrollLeft = group.scrollWidth;
@@ -1821,9 +1822,12 @@
     shownTabs.clear();
     tabs.forEach((t) => shownTabs.add(t.id));
     fillShellIcons($('#tabs'));
+    renderTerminalPanel();
   }
 
   async function switchTab(t) {
+    if (!t) return;
+    if (terminalPanelMode() && t.term) { activatePanelTerm(t); return; }
     if (t === state) return;
     if (!state.term) state.scroll = content.scrollTop;
     state = t;
@@ -1906,7 +1910,7 @@
   async function closeTab(t, { processExited = false } = {}) {
     if (!tabs.includes(t)) return;
     if (t.locked && !processExited) { toast('分頁已鎖定，請先解除鎖定'); return; }
-    if (tabs.length === 1) { // keep the window open: the last tab becomes Home
+    if (tabs.length === 1 || (terminalPanelMode() && !t.term && tabs.filter(x => !x.term).length === 1)) { // keep a folder tab available: the last tab becomes Home
       rememberClosed(t);
       t.locked = false;
       endTerm(t);
@@ -1939,7 +1943,7 @@
     if (!tabs.includes(t)) return;
     await switchTab(t);
     for (const other of [...tabs].reverse()) {
-      if (other === t || other.locked) continue;
+      if (other === t || other.locked || (terminalPanelMode() && !!other.term !== !!t.term)) continue;
       rememberClosed(other);
       tabs.splice(tabs.indexOf(other), 1);
       endTerm(other);
@@ -1955,14 +1959,15 @@
     if (locked.length) {
       for (const t of tabs) if (!t.locked) endTerm(t);
       tabs.splice(0, tabs.length, ...locked);
-      if (!locked.includes(state)) await switchTab(locked[0]);
+      if (terminalPanelMode() && !locked.some(t => !t.term)) await openTab(start);
+      else if (!locked.includes(state)) await switchTab(terminalPanelMode() ? locked.find(t => !t.term) : locked[0]);
       else renderTabs();
       return;
     }
     tabs.forEach(endTerm);
     state = newTabState();
-    showTerm(state);
     tabs.splice(0, tabs.length, state);
+    showTerm(state);
     syncSearchUi();
     if (!(await navigate(start, { root: start, animate: false }))) await navigate(HOME, { animate: false });
     content.scrollTop = 0;
@@ -2028,12 +2033,87 @@
     t.cwd = dir;
     t.term = { id: ++termSeq, dir, title: '', launcher };
     insertTab(t);
+    if (terminalPanelMode()) { activatePanelTerm(t); return; }
     if (!state.term) state.scroll = content.scrollTop;
     state = t;
     showTerm(t);
   }
   // Shows tab `t` (a terminal: true) or, for a folder tab, the folder views again.
+  function terminalPanelMode() { return prefs.terminalPresentation === 'panel'; }
+  function lastTerminal() {
+    if (panelTerm?.term && tabs.includes(panelTerm)) return panelTerm;
+    return tabs.findLast(t => t.term) || null;
+  }
+  function visibleTerminal() {
+    return terminalPanelMode() ? (panelOpen ? lastTerminal() : null) : (state.term ? state : null);
+  }
+  function renderTerminalPanel() {
+    const mode = terminalPanelMode();
+    panelTerm = lastTerminal();
+    if (!panelTerm) panelOpen = false;
+    const shown = mode && panelOpen;
+    document.body.classList.toggle('term-panel-mode', mode);
+    document.body.classList.toggle('term-panel-open', shown);
+    document.documentElement.style.setProperty('--term-panel-height', `${Math.max(100, Number(prefs.terminalPanelHeight) || 280)}px`);
+    $('#btn-ai-context').disabled = !panelTerm;
+    $('#btn-ai-context').title = `將選取的檔案或目前路徑加入終端機對話 (${prefs.terminalContextShortcut})`;
+    if (!mode) return;
+    document.body.classList.remove('term-mode');
+    $('#terminal-panel-select').innerHTML = tabs.filter(t => t.term).map(t => `<option value="${t.id}"${t === panelTerm ? ' selected' : ''}>${esc((t.locked ? '已鎖定 · ' : '') + tabTitle(t))}</option>`).join('');
+    $('#terminal-panel-close').disabled = !!panelTerm?.locked;
+    $('#terminal-panel-lock').setAttribute('aria-pressed', String(!!panelTerm?.locked));
+    for (const el of termsEl.children) el.classList.toggle('on', shown && el === panelTerm.term.el);
+    if (shown) {
+      if (!panelTerm.term.xt) startTerm(panelTerm);
+      else fitTerm(panelTerm);
+    }
+  }
+  function activatePanelTerm(t, focus = true) {
+    if (!t?.term || !tabs.includes(t)) return;
+    panelTerm = t;
+    panelOpen = true;
+    renderTabs();
+    if (focus) setTimeout(() => { if (visibleTerminal() === t) t.term?.xt?.focus(); }, 0);
+  }
+  function hideTerminalPanel() {
+    panelOpen = false;
+    renderTerminalPanel();
+    content.focus();
+  }
+  function toggleTerminalPanel() {
+    if (!terminalPanelMode()) { openTerminalTab(); return; }
+    if (panelOpen) { hideTerminalPanel(); return; }
+    const t = lastTerminal();
+    if (t) activatePanelTerm(t);
+    else openTerminalTab();
+  }
+  async function changeTerminalPresentation(value) {
+    const next = value === 'panel' ? 'panel' : 'tab';
+    if (prefs.terminalPresentation === next) return;
+    const previous = state.term ? state : lastTerminal();
+    const wasOpen = panelOpen;
+    prefs.terminalPresentation = next;
+    savePrefs();
+    if (next === 'panel') {
+      panelTerm = previous;
+      panelOpen = !!previous;
+      if (state.term) {
+        const folder = tabs.find(t => !t.term);
+        if (folder) await switchTab(folder);
+        else await openTab(previous.term.dir);
+      }
+      renderTabs();
+    } else {
+      panelOpen = false;
+      renderTerminalPanel();
+      if (wasOpen && previous?.term) await switchTab(previous);
+      else { showTerm(state); renderTabs(); }
+    }
+  }
   function showTerm(t) {
+    if (terminalPanelMode()) { renderTerminalPanel(); return false; }
+    if (t.term) panelTerm = t;
+    document.body.classList.remove('term-panel-mode', 'term-panel-open');
     document.body.classList.toggle('term-mode', !!t.term);
     for (const el of termsEl.children) el.classList.toggle('on', !!t.term && el === t.term.el);
     if (!t.term) return false;
@@ -2221,6 +2301,7 @@
         return false;
       }
       if (ev.ctrlKey && k === ',') return false; // app settings
+      if (ev.ctrlKey && (k === '`' || ev.code === 'Backquote') && terminalPanelMode()) return false;
       if (ev.ctrlKey && k === 'v') return false; // the browser's paste reaches xterm's text box
       if (ev.ctrlKey && (ev.key === 'Tab' || ev.key === 'PageUp' || ev.key === 'PageDown')) return false; // tabs
       return true;
@@ -2236,7 +2317,7 @@
     xt.focus();
   }
   function fitTerm(t) {
-    if (!t?.term?.fit || !t.term.el.classList.contains('on')) return;
+    if (!t?.term?.fit || !t.term.el.classList.contains('on') || !t.term.el.clientHeight || !t.term.el.clientWidth) return;
     try { t.term.fit.fit(); } catch {}
   }
   // Closes a terminal's shell and drops its screen (when its tab closes).
@@ -2266,19 +2347,48 @@
     t.term.alive = false;
     closeTab(t, { processExited: true });
   });
-  new ResizeObserver(() => fitTerm(state)).observe(termsEl);
+  new ResizeObserver(() => fitTerm(visibleTerminal())).observe(termsEl);
   // Files dropped on a terminal are typed into it, quoted, as in Windows Terminal.
   function dropOnTerm(target, paths) {
-    if (!state.term || !target?.closest?.('#terms') || !paths.length) return false;
-    const q = (p) => (/[\s'"&()]/.test(p) ? `"${p}"` : p);
-    state.term.xt?.paste(paths.map(q).join(' '));
-    state.term.xt?.focus();
+    const t = visibleTerminal();
+    if (!t || !target?.closest?.('#terms') || !paths.length) return false;
+    return pasteTerminalPaths(t, paths);
+  }
+  // Use full paths because the CLI can change its own current directory.
+  // Do not inject control characters or submit the input.
+  function terminalPathText(paths) {
+    return [...new Set(paths)].filter(p => typeof p === 'string' && p && p !== HOME && p !== PC && !/[\x00-\x1f\x7f]/.test(p))
+      .map(p => '"' + p.replace(/"/g, '\\"') + '"').join(' ');
+  }
+  function pasteTerminalPaths(t, paths) {
+    const text = terminalPathText(paths);
+    if (!text || !t?.term?.alive || !t.term.xt) return false;
+    t.term.xt.focus();
+    t.term.xt.paste(text);
     return true;
+  }
+  function terminalContextChord(ev) {
+    if (!ev.ctrlKey || ev.metaKey || ev.isComposing || (!ev.altKey && !ev.shiftKey)) return '';
+    const letter = /^Key([A-Z])$/.exec(ev.code || '')?.[1];
+    if (!letter) return '';
+    // Leave existing file-manager actions and editing keys untouched.
+    if ('ACDFLRTVWXZ'.includes(letter) || letter === 'N' || (letter === 'S' && ev.altKey)) return '';
+    return 'Ctrl+' + (ev.altKey ? 'Alt+' : '') + (ev.shiftKey ? 'Shift+' : '') + letter;
+  }
+  async function sendTerminalContext(paths = null) {
+    const items = selectedEntries();
+    const selected = paths || (items.length ? items.map(e => e.path) : [state.cwd === HOME ? G.places?.home : state.cwd]);
+    const t = lastTerminal();
+    if (!t?.term?.alive || !terminalPathText(selected)) { toast('請先開啟終端機並選取檔案或資料夾'); return; }
+    if (terminalPanelMode()) activatePanelTerm(t);
+    else await switchTab(t);
+    if (pasteTerminalPaths(t, selected)) toast('已將路徑加入終端機輸入');
   }
 
   function cycleTab(step) {
-    const i = tabs.indexOf(state);
-    switchTab(tabs[(i + step + tabs.length) % tabs.length]);
+    const group = terminalPanelMode() ? tabs.filter(t => !t.term) : tabs;
+    const i = group.indexOf(state);
+    if (group.length) switchTab(group[(i + step + group.length) % group.length]);
   }
 
   function paintSelection() {
@@ -3245,6 +3355,7 @@
       { label: '拷貝', kbd: 'Ctrl+C', action: () => copySelected('copy') },
       { label: '剪下', kbd: 'Ctrl+X', disabled: virt, action: () => copySelected('move') },
       { label: '拷貝路徑', kbd: 'Ctrl+Alt+C', action: copyPath },
+      ...(lastTerminal() ? [{ label: '加入終端機對話', kbd: prefs.terminalContextShortcut, action: () => sendTerminalContext(entries.map(e => e.path)) }] : []),
       '-',
       ...(api.compress && !virt ? [{ label: '壓縮成 ZIP 檔', action: () => compressSelected(entries) }] : []),
       ...(one && ARCHIVES.has(one.ext) && api.extract ? [{ label: `解壓縮到「${archiveStem(one.name)}」`, action: () => extractZip(one) }] : []),
@@ -3476,7 +3587,7 @@
       { label: '在新分頁中打開', kbd: '滑鼠中鍵', action: () => openTab(path, { activate: false }) },
       { label: G.treeOpen.has(path) ? '摺疊' : '展開', action: () => toggleTree(path) },
       '-',
-      ...(api.termOpen || api.openTerminal ? [{ label: '在終端機中開啟', action: () => openTerminalTab(path) }, ...assistantLauncherItems(path), '-'] : []),
+      ...(api.termOpen || api.openTerminal ? [{ label: '在終端機中開啟', action: () => openTerminalTab(path) }, ...assistantLauncherItems(path), ...(lastTerminal() ? [{ label: '加入終端機對話', action: () => sendTerminalContext([path]) }] : []), '-'] : []),
       { label: isWin ? '在檔案總管中打開' : '在系統檔案管理員中打開', action: () => api.open(path) },
       '-',
       { label: pinnedRow || isPinned(path) ? '從快速存取取消釘選' : '釘選到快速存取', action: () => toggleFavorite(path) },
@@ -3539,7 +3650,7 @@
       '-',
       { label: t.locked ? '解除鎖定分頁' : '鎖定分頁', action: () => toggleTabLock(t) },
       { label: '關閉分頁', kbd: '滑鼠中鍵', disabled: !!t.locked, action: () => closeTab(t) },
-      { label: '關閉其他分頁', disabled: !tabs.some(x => x !== t && !x.locked), action: () => closeOtherTabs(t) },
+      { label: '關閉其他分頁', disabled: !tabs.some(x => x !== t && !x.locked && (!terminalPanelMode() || !!x.term === !!t.term)), action: () => closeOtherTabs(t) },
       '-',
       { label: '重新打開關閉的分頁', kbd: 'Ctrl+Shift+T', disabled: !closedTabs.length, action: reopenTab },
     ], ev.clientX, ev.clientY);
@@ -3667,13 +3778,35 @@
   });
   $('#btn-newfolder').addEventListener('click', newFolder);
   $('#btn-trash').addEventListener('click', trashSelected);
-  $('#btn-terminal').addEventListener('click', () => openTerminalTab());
+  $('#btn-terminal').addEventListener('click', () => terminalPanelMode() ? toggleTerminalPanel() : openTerminalTab());
+  $('#btn-ai-context').addEventListener('click', () => sendTerminalContext());
+  $('#terminal-panel-select').addEventListener('change', ev => activatePanelTerm(tabs.find(t => t.id === Number(ev.target.value))));
+  $('#terminal-panel-new').addEventListener('click', () => openTerminalTab());
+  $('#terminal-panel-hide').addEventListener('click', hideTerminalPanel);
+  $('#terminal-panel-lock').addEventListener('click', () => { const t = lastTerminal(); if (t) toggleTabLock(t); });
+  $('#terminal-panel-close').addEventListener('click', () => { const t = lastTerminal(); if (t) closeTab(t); });
+  $('#terminal-panel-grip').addEventListener('pointerdown', ev => {
+    if (ev.button !== 0) return;
+    ev.preventDefault();
+    const grip = ev.currentTarget, y = ev.clientY, height = termsEl.clientHeight;
+    grip.setPointerCapture(ev.pointerId);
+    const move = e => {
+      prefs.terminalPanelHeight = Math.max(100, Math.min($('#panes').clientHeight * 0.65, height + y - e.clientY));
+      document.documentElement.style.setProperty('--term-panel-height', `${prefs.terminalPanelHeight}px`);
+    };
+    const finish = () => { grip.removeEventListener('pointermove', move); savePrefs(); };
+    grip.addEventListener('pointermove', move);
+    grip.addEventListener('lostpointercapture', finish, { once: true });
+  });
   $('#btn-terminal').addEventListener('contextmenu', (ev) => {
     ev.preventDefault();
     const dir = state.term?.dir || state.cwd;
     openMenu([
       { label: '在終端機中開啟', kbd: 'Ctrl+`', action: () => openTerminalTab() },
       ...assistantLauncherItems(dir),
+      '-',
+      { label: '獨立分頁模式', check: !terminalPanelMode(), action: () => changeTerminalPresentation('tab') },
+      { label: '底部面板模式', check: terminalPanelMode(), action: () => changeTerminalPresentation('panel') },
     ], ev.clientX, ev.clientY);
   });
   // The arrow turns once while the folder is read again.
@@ -3986,7 +4119,8 @@
     if (G.renaming) return;
     // Reserve settings and tab switching; other keys go to the terminal.
     if (ev.target.closest?.('#terms')) {
-      if (ev.ctrlKey && ev.key === ',') {
+      if (ev.ctrlKey && terminalPanelMode() && (ev.key === '`' || ev.code === 'Backquote')) { ev.preventDefault(); toggleTerminalPanel(); }
+      else if (ev.ctrlKey && ev.key === ',') {
         ev.preventDefault();
         openSettings('terminal');
       } else if (ev.ctrlKey && (ev.key === 'Tab' || ev.key === 'PageUp' || ev.key === 'PageDown')) {
@@ -4012,7 +4146,8 @@
     if (inInput) return;
     if ((ctrl && k.toLowerCase() === 'l') || (ev.altKey && k.toLowerCase() === 'd') || k === 'F4') { ev.preventDefault(); editPath(); return; }
     if (ctrl && ev.altKey && k.toLowerCase() === 'n') { ev.preventDefault(); newFile(); return; }
-    if (ctrl && (k === '`' || ev.code === 'Backquote') && !inInput) { ev.preventDefault(); openTerminalTab(); return; }
+    if (ctrl && (k === '`' || ev.code === 'Backquote') && !inInput) { ev.preventDefault(); toggleTerminalPanel(); return; }
+    if (lastTerminal() && terminalContextChord(ev) === prefs.terminalContextShortcut) { ev.preventDefault(); if (!ev.repeat) sendTerminalContext(); return; }
     if (ev.altKey && !ctrl && k.toLowerCase() === 'p') { ev.preventDefault(); togglePane(); return; }
     if (ctrl && ev.shiftKey && k.toLowerCase() === 't') { ev.preventDefault(); reopenTab(); return; }
     if (ctrl && k.toLowerCase() === 't') { ev.preventDefault(); openTab(newTabDir()); return; }
@@ -4541,7 +4676,7 @@
     ['Ctrl+T／Ctrl+W', '新分頁／關閉分頁'], ['Ctrl+Shift+T', '重新打開關閉的分頁'], ['Ctrl+1～4', '圖像／列表／直欄／圖庫'], ['Ctrl+L、Alt+D、F4', '輸入路徑'],
     ['Ctrl+Shift+N', '新增資料夾'], ['Ctrl+Alt+N', '新增文字文件'], ['F2', '重新命名（多選時批次重新命名）'],
     ['空白鍵', '快速查看'], ['Alt+P', '預覽窗格'], ['Ctrl+Shift+.', '顯示隱藏的項目'], ['Ctrl+F', '搜尋'],
-    ['Ctrl+Alt+C', '拷貝路徑'], ['Ctrl+`', '在終端機分頁中開啟這個資料夾'], ['Alt+←／→／↑', '上一頁／下一頁／上層'], ['Ctrl+,', '設定'],
+    ['Ctrl+Alt+C', '拷貝路徑'], ['Ctrl+`', '開啟終端機／顯示或隱藏底部面板'], ['terminal-context', '將選取路徑加入終端機對話'], ['Alt+←／→／↑', '上一頁／下一頁／上層'], ['Ctrl+,', '設定'],
     ['Ctrl+Z', '復原'], ['Alt+Enter', '內容'], ['Shift+F10、Shift+右鍵', 'Windows 原生右鍵選單'],
   ];
   function settingsSections() {
@@ -4583,7 +4718,9 @@
         ['直欄寬度', '依序使用記憶、上一層或預設 200px；目前記住了 ' + Object.keys(prefs.colWidths || {}).length + ' 個資料夾的欄寬', '<button data-act="reset-cols">全部還原為預設寬度</button>'],
       ] },
       ...(api.termOpen ? [{ id: 'terminal', title: '終端機', rows: [
-        ['殼層', '新開啟的終端機分頁使用此殼層', sel('shell', isWin
+        ['顯示位置', '切換時保留正在執行的終端機', sel('terminalPresentation', [['tab', '獨立分頁'], ['panel', '底部面板']])],
+        ['加入終端機對話快捷鍵', '點選欄位後按 Ctrl+Alt 或 Ctrl+Shift 加英文字母；避免使用既有快捷鍵', `<input data-terminal-shortcut readonly aria-label="加入終端機對話快捷鍵" value="${esc(prefs.terminalContextShortcut)}"><button data-act="reset-terminal-shortcut">還原</button>`],
+        ['殼層', '新開啟的終端機使用此殼層', sel('shell', isWin
           ? [['auto', '自動（有 PowerShell 7 就用它）'], ['pwsh', 'PowerShell 7'], ['powershell', 'Windows PowerShell'], ['cmd', '命令提示字元']]
           : [['auto', '預設的殼層']])],
         ['字型', '輸入已安裝的等寬字型名稱；變更會立即套用到所有終端機分頁', `<input data-pref="terminalFont" list="terminal-fonts" value="${esc(prefs.terminalFont)}" placeholder="Cascadia Mono" spellcheck="false" aria-label="終端機字型"><datalist id="terminal-fonts">${['Cascadia Mono', 'Cascadia Code', 'Consolas', 'Courier New', 'JetBrains Mono', 'Fira Code', 'CaskaydiaCove Nerd Font', 'MesloLGS NF'].map((name) => `<option value="${name}"></option>`).join('')}</datalist>`],
@@ -4593,7 +4730,7 @@
         ['版本', null, '<span class="set-version">…</span>'],
         api.checkUpdate && ['更新', null, '<button data-act="check-update">檢查更新</button>'],
         ['重設', '把所有設定還原為預設值', '<button data-act="reset-all">重設所有設定…</button>'],
-      ], extra: `<h3>快捷鍵</h3><div class="set-keys">${SHORTCUTS.map(([k, d]) => `<kbd>${k}</kbd><span>${d}</span>`).join('')}</div>` },
+      ], extra: `<h3>快捷鍵</h3><div class="set-keys">${SHORTCUTS.map(([k, d]) => `<kbd>${k === 'terminal-context' ? esc(prefs.terminalContextShortcut) : k}</kbd><span>${d}</span>`).join('')}</div>` },
     ];
   }
   // prefs.folderIcons is stored as 'finder' / 'windows'; the switch shows it as on/off.
@@ -4618,6 +4755,7 @@
   }
   function setPref(key, value) {
     if (key === 'view') { setView(value, { asDefault: true }); return; }
+    if (key === 'terminalPresentation') { changeTerminalPresentation(value); return; }
     if (key === 'folderIcons') value = value ? 'windows' : 'finder';
     if (key === 'terminalFont') value = String(value).trim() || 'Cascadia Mono';
     if (key === 'terminalFontSize') value = Math.max(8, Math.min(48, Number(value) || 13));
@@ -4639,6 +4777,18 @@
     if (section) settingsSec = section;
     const w = openDialog('', { cls: 'settings' });
     renderSettings(w);
+    w.addEventListener('keydown', (ev) => {
+      if (!ev.target.matches('[data-terminal-shortcut]') || ev.key === 'Escape' || ev.key === 'Tab') return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (['Control', 'Alt', 'Shift', 'Meta'].includes(ev.key)) return;
+      const chord = terminalContextChord(ev);
+      if (!chord) { toast('請選擇未被使用的 Ctrl+Alt 或 Ctrl+Shift 加英文字母'); return; }
+      prefs.terminalContextShortcut = chord;
+      ev.target.value = chord;
+      savePrefs();
+      renderTerminalPanel();
+    });
     w.addEventListener('change', (ev) => {
       const t = ev.target;
       const key = t.dataset.pref;
@@ -4655,6 +4805,7 @@
       if (sw) { setAccent(sw.dataset.accent); renderSettings(w); return; }
       const a = ev.target.closest('[data-act]')?.dataset.act;
       if (a === 'close') closeDialog();
+      else if (a === 'reset-terminal-shortcut') { prefs.terminalContextShortcut = 'Ctrl+Alt+I'; savePrefs(); renderTerminalPanel(); renderSettings(w); }
       else if (a === 'use-cwd') { setPref('startDir', state.cwd); renderSettings(w); }
       else if (a === 'reset-views') { prefs.folderViews = {}; savePrefs(); state.view = null; rerenderItems(); renderSettings(w); toast('所有資料夾已改回預設的檢視、排序與分組'); }
       else if (a === 'reset-cols') { prefs.colWidths = {}; prefs.colW = COL_DEFAULT; savePrefs(); rerenderItems(); renderSettings(w); toast('已還原所有直欄寬度'); }
@@ -4678,7 +4829,7 @@
       const count = tabs.filter(t => t.term).length;
       if (count) {
         if (dialogOpen()) { toast('請先關閉目前的對話框'); return; }
-        const confirmed = await confirmDialog(`目前有 ${count} 個終端機分頁，關閉視窗可能中斷終端機工作。確定要關閉嗎？`, '關閉視窗', { defaultCancel: true });
+        const confirmed = await confirmDialog(`目前有 ${count} 個終端機工作階段，關閉視窗可能中斷終端機工作。確定要關閉嗎？`, '關閉視窗', { defaultCancel: true });
         if (!confirmed) return;
       }
       await (W.finishClose ? W.finishClose() : W.close());

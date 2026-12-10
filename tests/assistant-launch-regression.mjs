@@ -32,7 +32,7 @@ test('[IT-040/CHG-016] terminal tabs do not accept arbitrary launcher text and o
   const opened = [];
   const ctx = vm.createContext({ api: { termOpen() {} }, newTabState: () => ({}), state: original,
     tabs: [original], termSeq: 0, lastBg: null, content: {scrollTop: 11}, showTerm: t => opened.push(t),
-    termDir: () => 'C:\\work' });
+    terminalPanelMode: () => false, termDir: () => 'C:\\work' });
   vm.runInContext(fn('insertTab') + '\n' + fn('openTerminalTab'), ctx);
   await ctx.openTerminalTab('C:\\other', 'codex; exit');
   assert.equal(opened.length, 0);
@@ -53,7 +53,7 @@ test('[IT-044/BUG-019] Shift+Enter writes one LF, ordinary Enter stays with xter
   const calls = [];
   let keyboard;
   const ctx = vm.createContext({
-    term: { id: 7, alive: true }, api: { termWrite: (...args) => calls.push(args) },
+    terminalPanelMode: () => false, term: { id: 7, alive: true }, api: { termWrite: (...args) => calls.push(args) },
     xt: { attachCustomKeyEventHandler: fn => { keyboard = fn; }, hasSelection: () => false },
   });
   const start = source.indexOf('    xt.attachCustomKeyEventHandler(');
@@ -90,7 +90,7 @@ test('[IT-046/CHG-020] locked tabs cannot be closed accidentally or by close oth
   const locked = { id: 1, locked: true }, term = { id: 2, term: {} }, keep = { id: 3 };
   const ended = [], remembered = [];
   const ctx = vm.createContext({ tabs: [locked, keep, term], state: keep,
-    toast() {}, rememberClosed: t => remembered.push(t.id), endTerm: t => ended.push(t.id),
+    terminalPanelMode: () => false, toast() {}, rememberClosed: t => remembered.push(t.id), endTerm: t => ended.push(t.id),
     switchTab: async () => {}, renderTabs() {} });
   vm.runInContext(fn('closeTab') + '\n' + fn('closeOtherTabs'), ctx);
   await ctx.closeTab(locked);
@@ -107,7 +107,7 @@ test('[IT-047/CHG-020] file tab lock persists and reset preserves live locked te
   const unlocked = { id: 3, cwd: '/other', search: {} };
   const ended = [], switched = [];
   const ctx = vm.createContext({ tabs: [folder, unlocked, terminal], state: unlocked,
-    G: {}, prefs: {}, HOME: 'home', $: () => null, savePrefs() {}, startupDir: () => 'home',
+    terminalPanelMode: () => false, G: {}, prefs: {}, HOME: 'home', $: () => null, savePrefs() {}, startupDir: () => 'home',
     endTerm: t => ended.push(t.id), switchTab: async t => switched.push(t.id), renderTabs() {} });
   vm.runInContext(fn('saveSession') + '\n' + fn('resetTabs'), ctx);
   ctx.saveSession();
@@ -191,4 +191,55 @@ test('[IT-053/BUG-023] one physical right-click pastes once even when contextmen
   assert.deepEqual(pasted, ['clip', 'clip'], 'copy does not also paste');
   await emit('pointerdown'); await emit('pointercancel'); await emit('pointerup');
   assert.deepEqual(pasted, ['clip', 'clip'], 'cancelled gesture does not paste');
+});
+
+test('[IT-055/CHG-028] panel opening does not replace the active folder state', async () => {
+  const folder = { id: 1, cwd: 'C:\\work' };
+  const opened = [];
+  const ctx = vm.createContext({ api: { termOpen() {} }, newTabState: () => ({id: 2}),
+    state: folder, tabs: [folder], termSeq: 0, terminalPanelMode: () => true,
+    activatePanelTerm: t => opened.push(t), termDir: () => folder.cwd });
+  vm.runInContext(fn('insertTab') + '\n' + fn('openTerminalTab'), ctx);
+  await ctx.openTerminalTab(undefined, 'claude');
+  assert.equal(ctx.state, folder);
+  assert.equal(ctx.tabs.length, 2);
+  assert.equal(opened[0].term.launcher, 'claude');
+  assert.equal(opened[0].term.dir, folder.cwd);
+});
+test('[IT-056/CHG-028] selected paths are inserted once without submit or clipboard', async () => {
+  const calls = [], folder = { cwd: 'C:\\work' };
+  const t = { term: { alive: true, xt: { focus: () => calls.push('focus'), paste: text => calls.push(text) } } };
+  const ctx = vm.createContext({ state: folder, HOME: '::home', PC: '::pc', G: {},
+    selectedEntries: () => [{path: 'C:\\work\\a b.txt'}, {path: 'C:\\work\\src'}, {path: 'C:\\work\\src'}],
+    lastTerminal: () => t, terminalPanelMode: () => true, activatePanelTerm: x => calls.push(x),
+    toast() {} });
+  vm.runInContext(fn('terminalPathText') + '\n' + fn('pasteTerminalPaths') + '\n' + fn('sendTerminalContext'), ctx);
+  await ctx.sendTerminalContext();
+  assert.deepEqual(calls, [t, 'focus', '"C:\\work\\a b.txt" "C:\\work\\src"']);
+  calls.length = 0;
+  assert.equal(ctx.terminalPathText(['::home','::pc','a\nb','a\x1b','a\rb']), '');
+  t.term.alive = false;
+  await ctx.sendTerminalContext();
+  assert.deepEqual(calls, []);
+});
+test('[IT-057/CHG-028] folder close-others does not end panel terminals', async () => {
+  const folder = { id: 1 }, other = { id: 2 }, term = { id: 3, term: {} }, ended = [];
+  const ctx = vm.createContext({ tabs: [folder, other, term], terminalPanelMode: () => true,
+    switchTab: async () => {}, rememberClosed() {}, endTerm: t => ended.push(t.id), renderTabs() {} });
+  vm.runInContext(fn('closeOtherTabs'), ctx);
+  await ctx.closeOtherTabs(folder);
+  assert.deepEqual(ctx.tabs.map(t => t.id), [1,3]);
+  assert.deepEqual(ended, [2]);
+});
+
+test('[IT-058/CHG-028] custom context shortcut respects existing actions and physical letter keys', () => {
+  const ctx = vm.createContext({});
+  vm.runInContext(fn('terminalContextChord'), ctx);
+  const chord = (code, extra = {}) => ctx.terminalContextChord({ctrlKey: true, altKey: true, shiftKey: false, code, ...extra});
+  assert.equal(chord('KeyI'), 'Ctrl+Alt+I');
+  assert.equal(chord('KeyB', {altKey: false, shiftKey: true}), 'Ctrl+Shift+B');
+  assert.equal(chord('KeyC'), '');
+  assert.equal(chord('KeyN'), '');
+  assert.equal(chord('KeyI', {isComposing: true}), '');
+  assert.equal(chord('KeyI', {altKey: false}), '');
 });

@@ -54,3 +54,5 @@ CHG-009 第一切片已通過 [RUN-005](sdlc/test/reports/RUN-005.md)：原生�
 [CHG-027](sdlc/changes/CHG-027.md)：長路徑的自動中間折疊與隱藏父階導航。
 
 [RUN-021](sdlc/test/reports/RUN-021.md)：CHG-027 路徑列自動折疊、縮放及隱藏項目導航完整 Windows 回歸。
+
+[CHG-028](sdlc/changes/CHG-028.md)：底部終端機面板與 AI Coding 路徑快速插入（待 Windows 回歸）。

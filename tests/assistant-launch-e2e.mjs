@@ -154,6 +154,40 @@ try {
   }));
   assert.equal(spacing.padding, 24);
   assert.ok(spacing.bottom >= 23, 'terminal content does not touch the bottom');
+  // [ST-035/CHG-028] Switch the running raw CLI to the bottom panel without restarting.
+  await page.locator('.term.on .xterm-helper-textarea').focus();
+  await page.keyboard.press('Control+,');
+  await page.locator('select[data-pref="terminalPresentation"]').selectOption('panel');
+  await page.locator('#dlg [data-act="close"]').click();
+  await page.waitForSelector('body.term-panel-open #terminal-panel-header');
+  await page.waitForSelector('#pane1', { state: 'visible' });
+  assert.equal(await page.locator('#tabs .terminal-tabs .tab').count(), 0);
+  assert.equal(await page.evaluate(() => window.__launchTerms.length), 1, 'same xterm instance');
+  const layout = await page.evaluate(() => ({
+    file: document.querySelector('#pane1').getBoundingClientRect().toJSON(),
+    term: document.querySelector('#terms').getBoundingClientRect().toJSON(),
+  }));
+  assert.ok(layout.file.height > 0 && layout.term.height > 0 && layout.file.bottom < layout.term.top);
+  // Folder navigation remains independent and the raw CLI receives the exact path without CR.
+  await folder('Work [Beta]').click();
+  await page.waitForFunction(() => document.querySelector('#title')?.textContent.includes('Work [Beta]'));
+  const beforeContext = fs.statSync(input).size;
+  await page.locator('#content').focus();
+  await page.keyboard.press('Control+Alt+i');
+  const expectedPath = '"' + beta + '"';
+  for (let i = 0; i < 100 && fs.statSync(input).size < beforeContext + Buffer.byteLength(expectedPath); i++) await sleep(100);
+  await sleep(150);
+  assert.equal(fs.readFileSync(input).subarray(beforeContext).toString('utf8'), expectedPath);
+  await page.locator('#terminal-panel-hide').click();
+  await page.waitForSelector('#terms', { state: 'hidden' });
+  await page.locator('#btn-terminal').click();
+  await page.waitForSelector('.term.on .xterm');
+  assert.equal(await page.evaluate(() => window.__launchTerms.length), 1, 'hide/reopen retains terminal instance');
+  await page.locator('#btn-terminal').click({ button: 'right' });
+  await page.locator('#menu').getByText('獨立分頁模式', { exact: true }).click();
+  await page.waitForSelector('body.term-mode #tabs .terminal-tabs .tab.active');
+  assert.equal(await page.evaluate(() => window.__launchTerms.length), 1, 'return to tab retains terminal instance');
+  console.log('TERMINAL_PANEL_CONTEXT_PASS', JSON.stringify(layout));
   // [ST-024/CHG-020] New folder tabs stay in the left group even when a terminal is selected.
   await page.click('#tab-new');
   await page.waitForFunction(() => document.querySelectorAll('.folder-tabs .tab').length === 2);

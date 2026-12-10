@@ -961,3 +961,24 @@ body.term-mode #terms { display: block; }
   pointer-events: none;
 }
 
+
+/* Embedded terminal presentation; the terminal elements never move or remount. */
+#terminal-panel-grip, #terminal-panel-header { display: none; }
+body.term-panel-mode #panes { flex-direction: column; }
+body.term-panel-mode #pane1 { min-height: 0; }
+body.term-panel-mode.term-panel-open #terminal-panel-grip {
+  display: block; flex: 0 0 4px; cursor: ns-resize; touch-action: none;
+  background: var(--hairline);
+}
+#terminal-panel-grip:hover, #terminal-panel-grip:active { background: var(--accent) !important; }
+body.term-panel-mode.term-panel-open #terminal-panel-header {
+  display: flex; flex: 0 0 34px; align-items: center; gap: 4px; min-width: 0;
+  padding: 0 8px; background: var(--glass-strong); border-bottom: .5px solid var(--hairline);
+}
+body.term-panel-mode.term-panel-open #terms {
+  display: block; flex: 0 0 min(65%, max(100px, var(--term-panel-height, 280px))); min-height: 0;
+}
+.terminal-panel-label { font-size: 12px; font-weight: 600; color: var(--text2); margin-right: auto; white-space: nowrap; }
+#terminal-panel-select { min-width: 0; max-width: 58%; border: 0; background: var(--content-bg); color: var(--text); font: inherit; padding: 4px 6px; border-radius: 5px; }
+#terminal-panel-header .tb { flex: 0 0 28px; width: 28px; height: 26px; font-size: 19px; }
+#terminal-panel-lock[aria-pressed="true"] { color: var(--accent); }

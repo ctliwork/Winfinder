@@ -52,6 +52,7 @@
           <button id="btn-sort" class="tb" title="排序與分組"><svg viewBox="0 0 20 20"><path d="M6.5 15.5V4.5M3.5 7.5l3-3 3 3M13.5 4.5v11M10.5 12.5l3 3 3-3"/></svg></button>
           <button id="btn-preview" class="tb" title="預覽窗格 (Alt+P)"><svg viewBox="0 0 20 20"><rect x="2.8" y="4" width="14.4" height="12" rx="2"/><path d="M11.5 4v12"/><path d="M13.4 7.5h2M13.4 10h2" /></svg></button>
           <button id="btn-terminal" class="tb" title="在終端機中開啟 (Ctrl+`)；右鍵選擇 Claude Code / Codex CLI"><svg viewBox="0 0 20 20"><rect x="2.8" y="4" width="14.4" height="12" rx="2"/><path d="M6 8.2l2.3 1.9L6 12M10 12.3h4"/></svg></button>
+          <button id="btn-ai-context" class="tb" disabled title="將選取的檔案或目前路徑加入終端機對話 (Ctrl+Alt+I)" aria-label="加入終端機對話"><svg viewBox="0 0 20 20"><path d="M3 5.5h5l2 2h6.7v8H3z"/><path d="M10 11.5h4M12 9.5l2 2-2 2"/></svg></button>
           <button id="btn-refresh" class="tb" title="重新整理 (F5)"><svg viewBox="0 0 20 20"><path d="M15.6 10a5.6 5.6 0 1 1-1.7-4"/><path d="M14.2 2.8v3.4h-3.4"/></svg></button>
           <button id="btn-more" class="tb" title="更多選項"><svg viewBox="0 0 20 20"><circle cx="5" cy="10" r="1.2" class="fill"/><circle cx="10" cy="10" r="1.2" class="fill"/><circle cx="15" cy="10" r="1.2" class="fill"/></svg></button>
         </div>
@@ -106,6 +107,15 @@
         <span id="status-text"></span>
         <input id="zoom" type="range" min="48" max="160" step="8" title="圖像大小">
       </footer>
+      </div>
+      <div id="terminal-panel-grip" role="separator" aria-orientation="horizontal" aria-label="調整終端機高度"></div>
+      <div id="terminal-panel-header">
+        <span class="terminal-panel-label">終端機</span>
+        <select id="terminal-panel-select" aria-label="終端機工作階段"></select>
+        <button id="terminal-panel-new" class="tb" title="新增終端機" aria-label="新增終端機">+</button>
+        <button id="terminal-panel-lock" class="tb" title="鎖定／解除鎖定終端機" aria-label="鎖定／解除鎖定終端機"><svg viewBox="0 0 20 20"><rect x="5" y="9" width="10" height="8" rx="2"/><path d="M7 9V6a3 3 0 0 1 6 0v3"/></svg></button>
+        <button id="terminal-panel-close" class="tb" title="結束目前終端機" aria-label="結束目前終端機"><svg viewBox="0 0 20 20"><path d="M5 5l10 10M15 5L5 15"/></svg></button>
+        <button id="terminal-panel-hide" class="tb" title="收合終端機面板 (Ctrl+`)" aria-label="收合終端機面板"><svg viewBox="0 0 20 20"><path d="M5 8l5 5 5-5"/></svg></button>
       </div>
       <div id="terms"></div>
       </div>
