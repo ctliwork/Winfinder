@@ -48,3 +48,5 @@ CHG-009 第一切片已通過 [RUN-005](sdlc/test/reports/RUN-005.md)：原生�
 [v0.3.68 更新說明](sdlc/releases/v0.3.68.md)：非功能性穩定性修正、終端機關閉確認、IME 游標與右鍵單次貼上已發布。
 
 [RUN-020](sdlc/test/reports/RUN-020.md)：CHG-026 路徑列上移與 Windows 完整回歸驗證。
+
+[v0.3.69 更新說明](sdlc/releases/v0.3.69.md)：路徑列移至上方已發布。
