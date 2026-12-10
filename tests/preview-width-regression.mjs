@@ -67,3 +67,31 @@ test('[IT-038/CHG-015] closing the fixed pane invalidates its pending native pre
   assert.equal(columnPreview._key, undefined);
   assert.equal(columnPreview.innerHTML, '');
 });
+
+test('[IT-042/CHG-017] explicit folder width takes priority over inherited width and the 200px default', () => {
+  const prefs = { colWidths: { child: 310 } };
+  const ctx = vm.createContext({ prefs, norm: p => p.toLowerCase(), COL_DEFAULT: 200 });
+  vm.runInContext(fn('colWidth'), ctx);
+  assert.equal(ctx.colWidth('Root'), 200);
+  assert.equal(ctx.colWidth('Root', 260), 260);
+  assert.equal(ctx.colWidth('Child', 260), 310);
+  prefs.colW = 250;
+  assert.equal(ctx.colWidth('Root'), 250);
+  assert.equal(ctx.colWidth('Root', 270), 270);
+});
+test('[IT-043/CHG-017] current columns inherit the immediately preceding effective width without creating memories', () => {
+  const cols = ['root', 'child', 'grandchild', 'leaf'].map(dir => ({ dataset: { dir }, style: {} }));
+  const prefs = { colWidths: { root: 260, grandchild: 340 } };
+  const ctx = vm.createContext({ prefs, norm: p => p, COL_DEFAULT: 200, view: {}, $$: () => cols });
+  vm.runInContext([fn('colWidth'), fn('applyColumnWidth'), fn('updateColumnWidths')].join('\n'), ctx);
+  ctx.updateColumnWidths();
+  assert.deepEqual(cols.map(w => w.style.width), ['260px', '260px', '340px', '340px']);
+  prefs.colWidths.root = 290;
+  ctx.updateColumnWidths();
+  assert.deepEqual(cols.map(w => w.style.width), ['290px', '290px', '340px', '340px']);
+  assert.deepEqual(Object.keys(prefs.colWidths), ['root', 'grandchild']);
+  prefs.colWidths = {};
+  prefs.colW = 230;
+  ctx.updateColumnWidths();
+  assert.deepEqual(cols.map(w => w.style.width), Array(4).fill('230px'));
+});

@@ -28,6 +28,13 @@
     keepRunning: true, resetOnClose: true, runAtLogin: false,
     terminalFont: 'Cascadia Mono', terminalFontSize: 13,
   }, readPrefs());
+  // Migrate the old 220px global default once; keep per-folder widths and
+  // any other explicitly chosen global width.
+  if (!prefs.colWidthV) {
+    if (prefs.colW === 220) prefs.colW = 200;
+    prefs.colWidthV = 1;
+    savePrefs();
+  }
   // Like Finder, reopen the last tabs. Earlier versions saved 'home' as the
   // default, so move that over once.
   if (!prefs.sessionV) { if (prefs.startup === 'home') prefs.startup = 'restore'; prefs.sessionV = 1; }
@@ -1145,9 +1152,18 @@
     observeThumbs();
   }
 
-  // Column widths: a per-folder width wins over the default (prefs.colW).
-  const COL_MIN = 120; const COL_MAX = 640;
-  function colWidth(dir) { return prefs.colWidths?.[norm(dir)] || prefs.colW || 220; }
+  // A folder's explicit width wins, then its visible parent, then the default.
+  const COL_MIN = 120; const COL_MAX = 640; const COL_DEFAULT = 200;
+  function colWidth(dir, parentWidth) { return prefs.colWidths?.[norm(dir)] || parentWidth || prefs.colW || COL_DEFAULT; }
+  function applyColumnWidth(w, parentWidth) {
+    const width = colWidth(w.dataset.dir, parentWidth);
+    w.style.width = `${width}px`;
+    return width;
+  }
+  function updateColumnWidths() {
+    let parentWidth;
+    for (const w of $$('.colw', view)) parentWidth = applyColumnWidth(w, parentWidth);
+  }
   function setColWidth(dir, w) {
     prefs.colWidths = prefs.colWidths || {};
     const k = norm(dir);
@@ -1179,6 +1195,7 @@
     const previousLast = wraps.at(-1)?.dataset.dir;
     const previousActive = view._colActive;
     const preview = columnPreview;
+    let parentWidth;
     chain.forEach((dir, j) => {
       const next = chain[j + 1];
       const list = state.colLists[j];
@@ -1200,7 +1217,7 @@
         view.appendChild(w);
         wraps[j] = w;
       }
-      w.style.width = `${colWidth(dir)}px`;
+      parentWidth = applyColumnWidth(w, parentWidth);
       // The folder 新增資料夾 and paste go into (the last column: the
       // selected folder's contents, or the folder of the selected files) is tinted.
       w.classList.toggle('active', j === n);
@@ -1348,8 +1365,9 @@
     document.body.classList.add('col-resizing');
     const move = (e) => {
       const width = Math.max(COL_MIN, Math.min(COL_MAX, startW + e.clientX - startX));
-      if (all) { prefs.colW = width; prefs.colWidths = {}; $$('.colw', view).forEach((x) => { x.style.width = `${width}px`; }); }
-      else { setColWidth(w.dataset.dir, width); w.style.width = `${width}px`; }
+      if (all) { prefs.colW = width; prefs.colWidths = {}; }
+      else setColWidth(w.dataset.dir, width);
+      updateColumnWidths();
     };
     const up = () => {
       document.body.classList.remove('col-resizing');
@@ -1393,8 +1411,8 @@
     for (const w of targets) {
       const width = fitColumn(w);
       setColWidth(w.dataset.dir, width);
-      w.style.width = `${width}px`;
     }
+    updateColumnWidths();
     savePrefs();
   }, true);
 
@@ -4272,7 +4290,7 @@
         ['資料夾排在檔案前面', '預設值；個別資料夾可在排序選單（工具列的排序按鈕）另外設定', sw('foldersFirst')],
         api.dirSize && ['計算所有大小', '列表檢視在背景算出每個資料夾的大小（Finder 的「計算所有大小」）', sw('calcSizes')],
         ['檔案大小單位', null, sel('sizeBase', [[1000, '1 KB = 1000 位元組（macOS）'], [1024, '1 KB = 1024 位元組（Windows）']])],
-        ['直欄寬度', '目前記住了 ' + Object.keys(prefs.colWidths || {}).length + ' 個資料夾的欄寬', '<button data-act="reset-cols">全部還原為預設寬度</button>'],
+        ['直欄寬度', '依序使用記憶、上一層或預設 200px；目前記住了 ' + Object.keys(prefs.colWidths || {}).length + ' 個資料夾的欄寬', '<button data-act="reset-cols">全部還原為預設寬度</button>'],
       ] },
       ...(api.termOpen ? [{ id: 'terminal', title: '終端機', rows: [
         ['殼層', '新開啟的終端機分頁使用此殼層', sel('shell', isWin
@@ -4349,7 +4367,7 @@
       if (a === 'close') closeDialog();
       else if (a === 'use-cwd') { setPref('startDir', state.cwd); renderSettings(w); }
       else if (a === 'reset-views') { prefs.folderViews = {}; savePrefs(); state.view = null; rerenderItems(); renderSettings(w); toast('所有資料夾已改回預設的檢視、排序與分組'); }
-      else if (a === 'reset-cols') { prefs.colWidths = {}; prefs.colW = 220; savePrefs(); rerenderItems(); renderSettings(w); toast('已還原所有直欄寬度'); }
+      else if (a === 'reset-cols') { prefs.colWidths = {}; prefs.colW = COL_DEFAULT; savePrefs(); rerenderItems(); renderSettings(w); toast('已還原所有直欄寬度'); }
       else if (a === 'check-update') checkUpdates(true);
       else if (a === 'reset-all') {
         if (!(await confirmDialog('要把所有設定還原為預設值嗎？釘選的資料夾不受影響。', '重設'))) return;

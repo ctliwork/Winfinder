@@ -48,11 +48,12 @@ try {
     const k = 'winfinder:prefs';
     const prefs = JSON.parse(localStorage.getItem(k) || '{}');
     Object.assign(prefs, { theme: 'light', view: 'columns', rememberView: false,
-      autoUpdate: false, nativePreview: false, menuStyle: 'finder', colPreview: true, paneW: 320, colW: 220, colWidths: {} });
+      autoUpdate: false, nativePreview: false, menuStyle: 'finder', colPreview: true, paneW: 320, colW: 220, colWidthV: 0, colWidths: {} });
     localStorage.setItem(k, JSON.stringify(prefs));
   });
   await page.reload();
   await page.waitForSelector('.crow');
+  assert.equal(await page.locator('.colw').first().evaluate(el => el.offsetWidth), 200, 'old global default migrates to 200px');
   const cdp = await page.context().newCDPSession(page);
   const nativeMaterial = await page.evaluate(() => window.__finderEnv.material);
   assert.equal(await page.locator('#btn-trash').isDisabled(), true, 'delete disabled without a selection');
@@ -229,7 +230,30 @@ try {
   await page.mouse.up();
   const fixed = await page.locator('.col-preview').boundingBox();
   assert.ok(Math.abs(fixed.width - 420) <= 1, 'user can resize the fixed preview');
+  // [ST-023/CHG-017] A child inherits the parent width unless explicitly resized.
+  const widths = () => page.locator('.colw').evaluateAll(cols => cols.map(w => w.offsetWidth));
+  const dragColumn = async (index, delta, all = false) => {
+    const grip = page.locator('.colw .col-grip').nth(index);
+    await grip.scrollIntoViewIfNeeded();
+    const rect = await grip.boundingBox();
+    assert.ok(rect, 'column resize handle exists');
+    await page.mouse.move(rect.x + rect.width / 2, rect.y + 40);
+    if (all) await page.keyboard.down('Alt');
+    await page.mouse.down();
+    await page.mouse.move(rect.x + rect.width / 2 + delta, rect.y + 40, { steps: 5 });
+    await page.mouse.up();
+    if (all) await page.keyboard.up('Alt');
+  };
+  assert.deepEqual(await widths(), [200]);
+  await dragColumn(0, 60);
+  assert.deepEqual(await widths(), [260]);
   await page.locator('.crow .nm', { hasText: /^Projects$/ }).first().click();
+  await page.waitForFunction(() => document.querySelectorAll('.colw').length === 2);
+  assert.deepEqual(await widths(), [260, 260], 'unremembered child inherits parent');
+  await dragColumn(1, 50);
+  assert.deepEqual(await widths(), [260, 310]);
+  await dragColumn(0, 20);
+  assert.deepEqual(await widths(), [280, 310], 'remembered child stays independent');
   const checkFixed = async () => {
     const rect = await page.locator('.col-preview').boundingBox();
     assert.ok(rect && Math.abs(rect.width - fixed.width) <= 1 && Math.abs(rect.x - fixed.x) <= 1, 'preview stays fixed');
@@ -244,6 +268,7 @@ try {
       return r.left >= viewport.left - 1 && r.right <= viewport.right + 1;
     }, name);
     await checkFixed();
+    assert.equal((await widths()).at(-1), 310, 'each unremembered descendant inherits 310px');
   }
   assert.ok(await page.locator('#content').evaluate((el) => el.scrollLeft > 0), 'deep hierarchy scrolls horizontally');
   await page.locator('.crow .nm', { hasText: /^Deep-preview[.]txt$/ }).click();
@@ -261,6 +286,18 @@ try {
   assert.equal(await page.evaluate(() => Math.round(JSON.parse(localStorage.getItem('winfinder:prefs')).paneW)), 420);
   report.push({ name: 'fixed-column-preview-width', passed: true });
   // Return to the fixture root before the remaining independent tests.
+  await page.locator('.crow .nm', { hasText: /^Readme[.]txt$/ }).first().click();
+  await page.waitForFunction(() => document.querySelector('.col-preview .pv-name')?.textContent === 'Readme.txt');
+  await page.locator('.crow .nm', { hasText: /^Projects$/ }).first().click();
+  await page.waitForFunction(() => document.querySelectorAll('.colw').length === 2);
+  assert.deepEqual(await widths(), [280, 310], 'explicit width persists after closing and reopening');
+  // Alt+drag remains a global setting and clears individual overrides.
+  await dragColumn(0, -40, true);
+  assert.deepEqual(await widths(), [240, 240], 'Alt drag changes all columns');
+  const prefsAfter = await page.evaluate(() => JSON.parse(localStorage.getItem('winfinder:prefs')));
+  assert.equal(prefsAfter.colW, 240);
+  assert.deepEqual(prefsAfter.colWidths, {});
+  report.push({ name: 'column-width-inheritance-and-global-setting', passed: true });
   await page.locator('.crow .nm', { hasText: /^Readme[.]txt$/ }).first().click();
   await page.waitForFunction(() => document.querySelector('.col-preview .pv-name')?.textContent === 'Readme.txt');
   await cdp.send('Emulation.clearDeviceMetricsOverride');

@@ -28,3 +28,5 @@ CHG-009 第一切片已通過 [RUN-005](sdlc/test/reports/RUN-005.md)：原生�
 [CHG-016](sdlc/changes/CHG-016.md) 記錄 Claude Code／Codex CLI 快速啟動及終端機留白；驗證記錄見 [RUN-012](sdlc/test/reports/RUN-012.md)。
 
 [v0.3.64 更新說明](sdlc/releases/v0.3.64.md)：本機 AI CLI 快速啟動、終端機留白與直欄固定預覽窗格已發布。
+
+[CHG-017](sdlc/changes/CHG-017.md) 記錄欄寬繼承及全域設定；[RUN-013](sdlc/test/reports/RUN-013.md) 驗證記錄。
