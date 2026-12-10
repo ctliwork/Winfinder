@@ -206,3 +206,5 @@ BUG-022 自動化驗證更新：Windows CI [48475138211](https://github.com/ctli
 - 根因風險：renderer/app.js startTerm 原 handler 每次 contextmenu 無條件讀取並貼上；未以實體手勢為單次觸發界線。
 - 修正：以 capture pointerdown/up 配對、同步消費手勢後才非同步讀剪貼簿；阻止重複 contextmenu 及原生選單；取消手勢不貼上；保留選取複製及鍵盤貼上。
 - IT-053：修正前本機失敗（兩份 clip），修正後通過。ST-032：Windows 實際 WebView2 右鍵及 ConPTY raw CLI，驗證單次／兩次手勢；剪貼簿來源使用測試固定值。狀態：NOT_VERIFIED（CI 待完成）。
+
+BUG-023 驗證更新：VERIFIED（自動化範圍，[RUN-019](reports/RUN-019.md)）。Windows CI 48489938226 全部成功，實際右鍵送出原始字元單次及兩次確認通過；使用者實際 Claude Code／Codex CLI 尚未人工驗證。

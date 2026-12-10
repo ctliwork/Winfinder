@@ -1,6 +1,6 @@
 {
-  "request_id": "2026-12-10-tab-groups-lock-terminal-key",
-  "validation_run_id": 48468133645,
-  "validated_sha": "f29d185d84395386d7435b6e9e0dfebb0e2145d6",
-  "notes": "資料夾分頁靠左、終端機分頁靠右，新分頁追加至各自群組最右側；同組內仍可拖曳重排。新增右鍵「鎖定分頁／解除鎖定分頁」及鎖頭提示，避免誤關閉與批次關閉。修正內建終端機 Shift+Enter 換行，Enter 維持原本送出功能。\nWindows 自動化驗證：49 項 JavaScript、40 項 Rust、實際分頁配置、鎖定及 ConPTY LF/CR 輸入測試，與既有介面、檔案操作、原生右鍵、預覽及拖曳回歸均通過。"
+  "request_id": "2026-12-10-resource-lifecycle-terminal-paste",
+  "validation_run_id": 48489938226,
+  "validated_sha": "68420fe43f85c6fd2cf2e0f50693736b5d324d25",
+  "notes": "重大穩定性修正：原生拖曳移至專用 OLE STA 執行緒，避免慢速目標阻塞主視窗；修正預覽監聽器、影像及字型資源釋放、快取預算、圖像並行工作、COM 生命週期與背景預讀；限制原生預覽工作佇列及故障重建次數。終端機新增關閉視窗確認、注音組字游標顯示，並修正單次右鍵重複貼上。保留獨立右鍵連續貼上及選取文字複製。\nWindows 驗證：55 項 JavaScript、41 項 Rust、120 次 WebView2 預覽釋放壓力測試、真實 ConPTY 右鍵貼上、IME 組字及原生拖曳回應性全部通過。使用者原始 10GB 事故未有 dump，實際長時間工作負載仍需確認。"
 }

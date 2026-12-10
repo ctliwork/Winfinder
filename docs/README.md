@@ -42,3 +42,5 @@ CHG-009 第一切片已通過 [RUN-005](sdlc/test/reports/RUN-005.md)：原生�
 [RUN-017](sdlc/test/reports/RUN-017.md)：拖放 UI 回應性與 IME 組字驗證。 [CHG-024](sdlc/changes/CHG-024.md)：記憶體與資源生命週期深度排查。
 
 [RUN-018](sdlc/test/reports/RUN-018.md) 記錄非功能性修正 Windows 驗證及預覽生命週期壓力測試。
+
+[RUN-019](sdlc/test/reports/RUN-019.md)：終端機右鍵單次貼上與完整 Windows 回歸。
