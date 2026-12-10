@@ -1102,6 +1102,7 @@
     if (v.icons && getComputedStyle(view).gridTemplateColumns.split(' ').length !== v.perRow) { renderView(false); return; }
     paintWindow();
   }).observe(content);
+  new ResizeObserver(layoutPathbar).observe($('#pathbar'));
 
   // Every item's box in the scroller's coordinates (for the rubber band),
   // worked out from the layout rather than from elements that may not exist.
@@ -2348,8 +2349,6 @@
       <button class="crumb" data-path="${esc(p)}" title="${esc(p)}"${i === chain.length - 1 ? ' aria-current="location"' : ''}>${i === 0 ? shellIco(p, 16, I.drive()) : folderIco(p, 16)}<span>${esc(displayName(p))}</span></button>${i === 0 && chain.length > 1 ? sep('path-overflow-sep') + '<button type="button" class="path-overflow" title="顯示隱藏的上層資料夾" aria-haspopup="menu">⋯</button>' : ''}`).join(sep());
     layoutPathbar();
   }
-
-  new ResizeObserver(layoutPathbar).observe($('#pathbar'));
 
   const freeCache = new Map();
   async function renderStatus() {
