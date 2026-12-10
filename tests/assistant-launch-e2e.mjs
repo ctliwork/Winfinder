@@ -59,14 +59,18 @@ try {
   }
   assert.ok(page, 'application page');
   await page.waitForSelector('#btn-terminal');
-  await page.evaluate(({ alpha, beta, root }) => {
+  // Set preferences before the reloaded app reads them; its asynchronous boot
+  // saves a session and could overwrite preferences written into a live page.
+  await page.addInitScript(({ alpha, beta, root }) => {
     const key = 'winfinder:prefs';
     const prefs = JSON.parse(localStorage.getItem(key) || '{}');
-    Object.assign(prefs, { favorites: [alpha, beta], startup: 'custom', startDir: root, autoUpdate: false, shell: 'powershell', nativePreview: false });
+    Object.assign(prefs, { favorites: [alpha, beta], sidebarHidden: false, startup: 'custom', startDir: root, autoUpdate: false, shell: 'powershell', nativePreview: false });
     localStorage.setItem(key, JSON.stringify(prefs));
+    window.__assistantBooted = false;
+    window.__finderReady = () => { window.__assistantBooted = true; };
   }, { alpha, beta, root });
   await page.reload();
-  await page.waitForSelector('#btn-terminal');
+  await page.waitForFunction(() => window.__assistantBooted === true);
   await page.evaluate(() => {
     const Terminal = window.Terminal;
     window.__launchTerms = [];
@@ -98,6 +102,7 @@ try {
   await page.keyboard.press('Enter');
   for (let i = 0; i < 100 && fs.statSync(input).size < start + 2; i++) await sleep(100);
   assert.deepEqual([...fs.readFileSync(input).subarray(start)], [10, 13], 'ordinary Enter remains CR');
+  console.log('TERMINAL_KEY_PASS', JSON.stringify({ shiftEnter: 10, enter: 13 }));
   // [ST-021/CHG-016] The terminal has a real bottom inset.
   const spacing = await page.locator('.term.on').evaluate(el => ({
     padding: parseFloat(getComputedStyle(el).paddingBottom),
