@@ -89,8 +89,11 @@ fn startup_shell(kind: &str, cwd: &str, launcher: Option<Launcher>) -> Result<Co
     let mut cmd = shell(if kind == "cmd" { "auto" } else { kind });
     cmd.env("WINFINDER_CLI_CWD", cwd);
     cmd.arg("-NoExit");
-    cmd.arg("-Command");
-    cmd.arg(assistant_script(launcher));
+    // EncodedCommand passes the fixed script as one argument through Windows
+    // command-line quoting without changing execution policy.
+    let utf16: Vec<u8> = assistant_script(launcher).encode_utf16().flat_map(u16::to_le_bytes).collect();
+    cmd.arg("-EncodedCommand");
+    cmd.arg(base64::engine::general_purpose::STANDARD.encode(utf16));
     Ok(cmd)
 }
 

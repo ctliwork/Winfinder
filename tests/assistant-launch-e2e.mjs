@@ -22,10 +22,15 @@ const pathKey = Object.keys(env).find(k => k.toLowerCase() === 'path') || 'PATH'
 env[pathKey] = bin + path.delimiter + (env[pathKey] || '');
 const proc = spawn(path.resolve('src-tauri/target/debug/Winfinder.exe'), ['--dir=' + root], { env, stdio: 'ignore' });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-let browser;
+let browser, page;
 async function waitMarker(tool, dir) {
   const marker = path.join(bin, tool + '.cwd');
   for (let i = 0; i < 150 && !fs.existsSync(marker); i++) await sleep(200);
+  if (!fs.existsSync(marker)) {
+    const diagnostic = await page.evaluate(() => ({ calls: window.__launchCalls, terminals: window.__launchTerms.map(xt =>
+      Array.from({length: xt.buffer.active.length}, (_, i) => xt.buffer.active.getLine(i)?.translateToString(true) || '').join('\n')) }));
+    console.error('CLI_LAUNCH_DIAGNOSTIC', JSON.stringify(diagnostic));
+  }
   assert.ok(fs.existsSync(marker), tool + ' startup command ran');
   const actual = fs.readFileSync(marker, 'utf8').trim().replace(/^"|"$/g, '');
   assert.equal(path.normalize(actual).toLowerCase(), dir.toLowerCase(), tool + ' correct working directory');
@@ -35,7 +40,6 @@ try {
     try { browser = await chromium.connectOverCDP('http://127.0.0.1:9231'); break; } catch { await sleep(500); }
   }
   assert.ok(browser, 'WebView2 connection');
-  let page;
   for (let i = 0; i < 120; i++) {
     page = browser.contexts().flatMap(c => c.pages()).find(p => !p.url().startsWith('devtools'));
     if (page) break;
@@ -50,6 +54,19 @@ try {
     localStorage.setItem(key, JSON.stringify(prefs));
   }, { alpha, beta, root });
   await page.reload();
+  await page.waitForSelector('#btn-terminal');
+  await page.evaluate(() => {
+    const Terminal = window.Terminal;
+    window.__launchTerms = [];
+    window.__launchCalls = [];
+    window.Terminal = class extends Terminal { constructor(options) { super(options); window.__launchTerms.push(this); } };
+    const open = window.fsApi.termOpen;
+    window.fsApi.termOpen = async (...args) => {
+      const result = await open(...args);
+      window.__launchCalls.push({ args, result });
+      return result;
+    };
+  });
   const folder = name => page.locator('#places .place').filter({ hasText: name }).first();
   await folder('Work & [Alpha]').waitFor();
   // [ST-020/CHG-016] Sidebar right click targets a folder without navigating there first.
