@@ -22,3 +22,5 @@ CHG-009 第一切片已通過 [RUN-005](sdlc/test/reports/RUN-005.md)：原生�
 [RUN-008](sdlc/test/reports/RUN-008.md) 記錄投影片預覽逾時修正。
 
 [RUN-010](sdlc/test/reports/RUN-010.md) 記錄 Winfinder 檔案拖曳、視窗順序與原生檔案投放的 Windows 驗證。
+
+[RUN-011](sdlc/test/reports/RUN-011.md) 記錄直欄固定預覽寬度與水平捲動修正（CHG-015、BUG-017）。

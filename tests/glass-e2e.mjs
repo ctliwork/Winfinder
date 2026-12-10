@@ -12,6 +12,10 @@ fs.mkdirSync(path.join(files, 'Projects'), { recursive: true });
 for (const name of ['A.txt', 'B.txt', 'C.txt']) fs.writeFileSync(path.join(files, name), name);
 for (const name of ['01-folder', '02-folder', '03-folder']) fs.mkdirSync(path.join(files, name), { recursive: true });
 fs.writeFileSync(path.join(files, 'Readme.txt'), 'Winfinder\nGlass interface preview\n');
+const deepNames = Array.from({ length: 6 }, (_, i) => `Depth-${i + 1}`);
+const deep = path.join(files, 'Projects', ...deepNames);
+fs.mkdirSync(deep, { recursive: true });
+fs.writeFileSync(path.join(deep, 'Deep-preview.txt'), 'Fixed preview width');
 const exe = path.resolve('src-tauri/target/debug/Winfinder.exe');
 const port = 9223;
 const proc = spawn(exe, [`--dir=${files}`], {
@@ -44,7 +48,7 @@ try {
     const k = 'winfinder:prefs';
     const prefs = JSON.parse(localStorage.getItem(k) || '{}');
     Object.assign(prefs, { theme: 'light', view: 'columns', rememberView: false,
-      autoUpdate: false, nativePreview: false, menuStyle: 'finder' });
+      autoUpdate: false, nativePreview: false, menuStyle: 'finder', colPreview: true, paneW: 320, colW: 220, colWidths: {} });
     localStorage.setItem(k, JSON.stringify(prefs));
   });
   await page.reload();
@@ -214,6 +218,52 @@ try {
   await page.waitForFunction(() => document.querySelectorAll('.col').length >= 2);
   await page.locator('.crow', { hasText: 'Readme.txt' }).first().click();
   await page.waitForFunction(() => document.querySelector('.col-preview .pv-name')?.textContent === 'Readme.txt');
+  // [ST-019/CHG-015] A resized right preview is steady while only the folder
+  // viewport moves into a deep hierarchy and back.
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1180, height: 740, deviceScaleFactor: 1, mobile: false });
+  const grip = await page.locator('#pane-resizer').boundingBox();
+  assert.ok(grip, 'preview resizer is available in column view');
+  await page.mouse.move(grip.x + 2, grip.y + 40);
+  await page.mouse.down();
+  await page.mouse.move(grip.x - 98, grip.y + 40, { steps: 5 });
+  await page.mouse.up();
+  const fixed = await page.locator('.col-preview').boundingBox();
+  assert.ok(Math.abs(fixed.width - 420) <= 1, 'user can resize the fixed preview');
+  await page.locator('.crow .nm', { hasText: /^Projects$/ }).first().click();
+  const checkFixed = async () => {
+    const rect = await page.locator('.col-preview').boundingBox();
+    assert.ok(rect && Math.abs(rect.width - fixed.width) <= 1 && Math.abs(rect.x - fixed.x) <= 1, 'preview stays fixed');
+  };
+  for (const name of deepNames) {
+    await page.locator('.crow .nm', { hasText: new RegExp(`^${name}$`) }).click();
+    await page.waitForFunction((name) => {
+      const cols = document.querySelectorAll('.colw');
+      const last = cols[cols.length - 1];
+      if (!last?.dataset.dir.endsWith(name)) return false;
+      const r = last.getBoundingClientRect(), viewport = document.querySelector('#content').getBoundingClientRect();
+      return r.left >= viewport.left - 1 && r.right <= viewport.right + 1;
+    }, name);
+    await checkFixed();
+  }
+  assert.ok(await page.locator('#content').evaluate((el) => el.scrollLeft > 0), 'deep hierarchy scrolls horizontally');
+  await page.locator('.crow .nm', { hasText: /^Deep-preview[.]txt$/ }).click();
+  await page.waitForFunction(() => document.querySelector('.col-preview .pv-name')?.textContent === 'Deep-preview.txt');
+  await checkFixed();
+  await page.locator('#content').evaluate((el) => { el.scrollLeft = 0; });
+  await page.waitForTimeout(400);
+  await checkFixed();
+  assert.equal(await page.locator('#content').evaluate((el) => el.scrollLeft), 0, 'manual horizontal scroll is retained');
+  await page.click('#btn-preview');
+  await page.waitForSelector('.col-preview', { state: 'hidden' });
+  await page.click('#btn-preview');
+  await page.waitForSelector('.col-preview', { state: 'visible' });
+  await checkFixed();
+  assert.equal(await page.evaluate(() => Math.round(JSON.parse(localStorage.getItem('winfinder:prefs')).paneW)), 420);
+  report.push({ name: 'fixed-column-preview-width', passed: true });
+  // Return to the fixture root before the remaining independent tests.
+  await page.locator('.crow .nm', { hasText: /^Readme[.]txt$/ }).first().click();
+  await page.waitForFunction(() => document.querySelector('.col-preview .pv-name')?.textContent === 'Readme.txt');
+  await cdp.send('Emulation.clearDeviceMetricsOverride');
   await page.keyboard.press('Control+t');
   await page.waitForFunction(() => document.querySelectorAll('.tab').length === 2);
   await page.keyboard.press('Control+w');
@@ -277,3 +327,4 @@ try {
   await browser?.close().catch(() => {});
   spawnSync('taskkill', ['/PID', String(proc.pid), '/T', '/F'], { stdio: 'ignore' });
 }
+

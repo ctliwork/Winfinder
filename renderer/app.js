@@ -71,6 +71,7 @@
 
   const content = $('#content');
   const view = $('#view');
+  const columnPreview = $('.col-preview');
 
   // ---------- helpers ----------
   const norm = (p) => (isWin ? p.toLowerCase() : p);
@@ -1007,8 +1008,16 @@
     fillShellIcons(view);
   }
   content.addEventListener('scroll', () => paintWindow(), { passive: true });
-  // Icon lines follow the window width; redo them when it changes.
+  // Icon lines follow the window width; keep the newest column in view if
+  // the actual viewport narrows (window, sidebar or preview resize).
+  let columnViewportWidth = content.clientWidth;
   new ResizeObserver(() => {
+    const width = content.clientWidth;
+    const narrowed = width < columnViewportWidth;
+    columnViewportWidth = width;
+    if (narrowed && inColumnsMode() && view.classList.contains('columns')) {
+      revealColumn($$('.colw', view).at(-1));
+    }
     const v = view._v;
     if (!v) return;
     if (v.icons && getComputedStyle(view).gridTemplateColumns.split(' ').length !== v.perRow) { renderView(false); return; }
@@ -1089,6 +1098,8 @@
   async function renderView(animate) {
     if (G.renaming) return;
     const mode = viewMode();
+    document.body.classList.toggle('pane-open', !!paneVisible());
+    syncColumnPane(mode === 'columns' && !!prefs.colPreview);
     view._v = null;
     queueFolderSizes();
     if (mode !== 'columns') { view.className = ''; view.style.minWidth = ''; cancelAnimationFrame(glide); }
@@ -1151,19 +1162,23 @@
   // redraws and re-animates every column.
   const COL_SORTS = [['name', '名稱'], ['date', '日期'], ['size', '大小'], ['kind', '類型']];
   async function renderColumns() {
+    const tab = state;
     const chain = ancestors(state.cwd, state.colRoot);
     await Promise.all(chain.map((d) => listDir(d)));
-    if (G.renaming) return;
+    if (G.renaming || state !== tab || !inColumnsMode() || canon(state.cwd) !== chain.at(-1)) return;
     state.colLists = chain.map((d) => groupItems(visibleOf(dirCache.get(d)?.entries || [], sortOf(d)), groupFor(d)));
     const n = chain.length - 1;
-    const fresh = view._colsTab !== state.id || !view.classList.contains('columns') || !$('.col-preview', view);
-    if (fresh) { view.innerHTML = '<div class="col-preview"></div>'; view._colsTab = state.id; }
+    const fresh = view._colsTab !== state.id || !view.classList.contains('columns');
+    if (fresh) { view.innerHTML = ''; view.style.minWidth = ''; view._colsTab = state.id; }
     // Hold the current width while columns change, so removing columns
     // doesn't snap the view; glideTo() lets go once it has moved.
     else view.style.minWidth = `${content.scrollWidth}px`;
     view.className = 'columns';
     const wraps = $$('.colw', view);
-    const preview = $('.col-preview', view);
+    const previousCount = wraps.length;
+    const previousLast = wraps.at(-1)?.dataset.dir;
+    const previousActive = view._colActive;
+    const preview = columnPreview;
     chain.forEach((dir, j) => {
       const next = chain[j + 1];
       const list = state.colLists[j];
@@ -1182,7 +1197,7 @@
         w.className = 'colw enter'; // fades in once (styles.css)
         w.dataset.dir = dir;
         w.innerHTML = `<div class="chead"></div><div class="col" data-dir="${esc(dir)}"></div><div class="col-grip" title="拖曳調整欄寬（Alt：全部欄），按兩下自動調整"></div>`;
-        view.insertBefore(w, preview);
+        view.appendChild(w);
         wraps[j] = w;
       }
       w.style.width = `${colWidth(dir)}px`;
@@ -1232,8 +1247,7 @@
     });
     wraps.slice(chain.length).forEach((x) => x.remove());
 
-    // Preview column (Finder): one file → its preview; several items → a
-    // stack and a count. It can be hidden (Alt+P / ⋯ menu), as in Finder.
+    // The fixed preview pane is independent of the scrolling folder columns.
     const sel = selectedEntries();
     const inLast = state.colActive === n && prefs.colPreview;
     const shown = inLast && sel.length === 1 && !sel[0].isDir ? sel[0] : null;
@@ -1242,7 +1256,7 @@
     if (preview._key !== key) {
       preview._key = key;
       nativeHide();
-      preview.innerHTML = shown ? previewCard(shown) : multi ? multiCard(multi) : '';
+      preview.innerHTML = shown ? previewCard(shown) : multi ? multiCard(multi) : '<div class="pv-hint">選取檔案即可預覽</div>';
       if (shown) {
         fillPreview($('.cp-media', preview), shown);
         addMediaInfo($('.pv-table', preview), shown, () => preview._key === key);
@@ -1264,23 +1278,34 @@
       if (el.offsetTop < col.scrollTop) col.scrollTop = el.offsetTop - 6;
       else if (el.offsetTop + el.offsetHeight > col.scrollTop + col.clientHeight) col.scrollTop = el.offsetTop + el.offsetHeight - col.clientHeight + 6;
     }
-    // Like Finder: columns appear in place and the whole view glides sideways
-    // to show the newest one (or the preview); when columns go away it glides
-    // back. Otherwise it only moves to keep the active column in sight.
-    // It moves only when something new doesn't fit, and only as far as
-    // needed; when columns go away it stays put (leaving blank space, as
-    // Finder does), so what you just clicked stays under the pointer.
+    // New folders take priority even if the parent and child cannot both
+    // fit. A refresh or file selection must not undo a manual scroll.
     const last = wraps[chain.length - 1];
-    const right = last ? last.offsetLeft + last.offsetWidth + (shown || multi ? PREVIEW_MIN : 0) : 0;
+    view._colActive = state.colActive;
+    const navigated = fresh || previousLast !== chain[n];
+    if (fresh || (navigated && chain.length >= previousCount)) revealColumn(last, fresh);
+    else if (navigated || previousActive !== state.colActive) revealColumn(wraps[state.colActive] || last);
+  }
+
+  function syncColumnPane(on) {
+    document.body.classList.toggle('column-pane-open', on);
+    if (on) return;
+    if (native.el && columnPreview.contains(native.el)) nativeHide();
+    columnPreview._key = undefined;
+    columnPreview.innerHTML = '';
+  }
+
+  function revealColumn(column, fresh = false) {
+    if (!column) return;
+    const left = column.offsetLeft;
+    const right = left + column.offsetWidth;
     const vw = content.clientWidth;
     let target = fresh ? Math.max(0, right - vw) : content.scrollLeft;
-    if (right > target + vw) target = right - vw; // the new column (or preview) is cut off: reveal it
-    const active = wraps[state.colActive];
-    if (active && active.offsetLeft < target) target = active.offsetLeft; // keyboard moved left out of view
+    if (right > target + vw) target = right - vw;
+    if (left < target) target = left; // a wider column should show its names first
     glideTo(target, Math.max(right, target + vw));
   }
 
-  const PREVIEW_MIN = 160; // .col-preview min-width when it shows a file
   let glide = 0;
   // Scrolls the column view to `target` with an ease-out; `width` is the
   // room to keep afterwards so the position never snaps.
@@ -1444,7 +1469,7 @@
       native.rect = '';
       let r = nativeRects(media);
       if (slides && !r) {
-        // The rightmost preview column can start outside the scrolling viewport.
+        // Wait briefly for the preview pane to become visible after layout.
         const deadline = performance.now() + 400;
         while (!r && performance.now() < deadline) {
           await new Promise((resolve) => requestAnimationFrame(resolve));
@@ -1529,7 +1554,7 @@
   function nativeRects(el) {
     const b = el.getBoundingClientRect();
     const col = el.closest('.col-preview');
-    const clips = (col ? [content, col] : [el.closest('#preview-pane') || el]).map((x) => x.getBoundingClientRect());
+    const clips = [col || el.closest('#preview-pane') || el].map((x) => x.getBoundingClientRect());
     const x0 = Math.max(b.left, ...clips.map((c) => c.left)); const y0 = Math.max(b.top, ...clips.map((c) => c.top));
     const x1 = Math.min(b.right, ...clips.map((c) => c.right)); const y1 = Math.min(b.bottom, ...clips.map((c) => c.bottom));
     if (x1 - x0 < 8 || y1 - y0 < 8) return null;
@@ -3864,7 +3889,10 @@
   $('#btn-preview').addEventListener('click', togglePane);
 
   $('#pane-resizer').addEventListener('mousedown', (ev) => {
-    const startX = ev.clientX; const startW = prefs.paneW || 320;
+    if (ev.button !== 0) return;
+    ev.preventDefault();
+    const startX = ev.clientX;
+    const startW = (inColumnsMode() ? columnPreview : pane).getBoundingClientRect().width;
     const move = (e) => {
       prefs.paneW = Math.max(240, Math.min(720, startW - (e.clientX - startX)));
       document.documentElement.style.setProperty('--pane-w', `${prefs.paneW}px`);
@@ -4391,4 +4419,5 @@
     if (prefs.autoUpdate) setTimeout(() => checkUpdates(false), 4000);
   })();
 })();
+
 
