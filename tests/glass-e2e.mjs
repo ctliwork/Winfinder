@@ -428,6 +428,7 @@ try {
   }));
   console.log('BREADCRUMB_MENU', JSON.stringify(menu));
   assert.equal(menu.hidden, false, 'overflow menu opens');
+  assert.deepEqual(errors, [], 'no renderer error while opening overflow menu');
   assert.deepEqual(menu.paths, menu.actualHidden, 'menu lists exactly the currently hidden ancestors');
   const target = { path: menu.paths.find(p => p.includes('Overflow-')) || menu.paths.at(-1) };
   const menuItem = page.locator('#menu .mi[title]').nth(menu.paths.indexOf(target.path));

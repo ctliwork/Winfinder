@@ -2347,7 +2347,7 @@
     const chain = ancestors(state.cwd, P.root(state.cwd));
     // Preserve the actual buttons across background watcher refreshes. A
     // replacement between pointer-down and pointer-up loses the click.
-    const key = JSON.stringify(chain.map(p => [p, displayName(p)]));
+    const key = JSON.stringify([winIcons(), chain.map(p => [p, displayName(p)])]);
     if (bar._pathKey === key) return;
     bar._pathKey = key;
     const sep = (extra = '') => `<svg class="crumb-sep ${extra}" viewBox="0 0 10 10" aria-hidden="true"><path d="M3.5 2l3 3-3 3"/></svg>`;
@@ -3596,7 +3596,7 @@
   $('#pathbar').addEventListener('click', (ev) => {
     const overflow = ev.target.closest('.path-overflow');
     if (overflow) {
-      const hidden = $('.crumb[data-path][hidden]', ev.currentTarget).map(el => el.dataset.path);
+      const hidden = $$('.crumb[data-path][hidden]', ev.currentTarget).map(el => el.dataset.path);
       const rect = overflow.getBoundingClientRect();
       if (hidden.length) openMenu(hidden.map(p => ({
         label: displayName(p), title: p, action: () => navigate(p),

@@ -195,7 +195,7 @@ test('[IT-013/BUG-008] background pathbar updates preserve a path being typed', 
   const context = vm.createContext({
     state: { cwd: '/files', search: {} }, HOME: 'home', $: () => bar,
     P: { root: () => '/' }, ancestors: () => ['/', '/files'],
-    shellIco: () => '', folderIco: () => '', I: { drive: () => '' },
+    shellIco: () => '', folderIco: () => '', winIcons: () => false, I: { drive: () => '' },
     esc: (s) => s, displayName: (s) => s,
   });
   vm.runInContext(fn('layoutPathbar') + '\n' + fn('renderPathbar'), context);
@@ -325,4 +325,25 @@ test('[IT-054/CHG-027] breadcrumb overflow keeps root and longest fitting suffix
   assert.equal(start([60, 100], 80, 12, 28), 1, 'never hide root or current');
   assert.equal(start([100], 50, 12, 28), 1);
   assert.equal(start([60, 80, 80, 100], 400, 12, 28), 1, 'expanded window restores all levels');
+});
+
+test('[IT-055/CHG-027] overflow click enumerates every hidden breadcrumb and navigates to the selected path', () => {
+  let click, items;
+  const bar = { addEventListener: (_type, fn) => { click = fn; } };
+  const overflow = { getBoundingClientRect: () => ({ left: 15, bottom: 40 }) };
+  const hidden = [{ dataset: { path: '/a' } }, { dataset: { path: '/a/b' } }];
+  const navigations = [];
+  const context = vm.createContext({
+    $: () => bar, $$: (_selector, root) => { assert.equal(root, bar); return hidden; },
+    displayName: p => p.split('/').at(-1), navigate: p => navigations.push(p),
+    openMenu: (list, x, y, kind) => { items = list; assert.equal(x, 15); assert.equal(y, 43); assert.equal(kind, 'path'); },
+  });
+  const start = source.indexOf("  $('#pathbar').addEventListener('click'");
+  const end = source.indexOf('  // ---------- view / prefs', start);
+  assert.ok(start >= 0 && end > start);
+  vm.runInContext(source.slice(start, end), context);
+  click({ target: { closest: s => s === '.path-overflow' ? overflow : null }, currentTarget: bar });
+  assert.deepEqual(Array.from(items, it => it.title), ['/a', '/a/b']);
+  items[1].action();
+  assert.deepEqual(navigations, ['/a/b']);
 });
