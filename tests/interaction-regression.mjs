@@ -191,14 +191,14 @@ test('[IT-012/BUG-003] clearing a deep search invalidates its pending response',
 test('[IT-013/BUG-008] background pathbar updates preserve a path being typed', () => {
   const original = '<input id="path-input" value="/typing">';
   let editing = true;
-  const bar = { classList: { contains: () => editing }, innerHTML: original, scrollWidth: 100 };
+  const bar = { classList: { contains: () => editing }, innerHTML: original, clientWidth: 0, scrollWidth: 100 };
   const context = vm.createContext({
     state: { cwd: '/files', search: {} }, HOME: 'home', $: () => bar,
     P: { root: () => '/' }, ancestors: () => ['/', '/files'],
     shellIco: () => '', folderIco: () => '', I: { drive: () => '' },
     esc: (s) => s, displayName: (s) => s,
   });
-  vm.runInContext(fn('renderPathbar'), context);
+  vm.runInContext(fn('layoutPathbar') + '\n' + fn('renderPathbar'), context);
   context.renderPathbar();
   assert.equal(bar.innerHTML, original, 'an async redraw must not replace the active address editor');
   editing = false;
