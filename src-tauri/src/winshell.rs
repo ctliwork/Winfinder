@@ -500,11 +500,12 @@ fn restore_drag_order(hwnd: HWND) -> bool {
 
 /// Record the correct order on the window thread, where the activation
 /// snapshot lives. Only the HWND value, not a COM object, crosses threads.
-pub fn prepare_drag(hwnd: HWND) -> isize {
+pub fn prepare_drag(hwnd: HWND) -> (isize, u32) {
     unsafe {
         let _ = windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(windows::Win32::UI::WindowsAndMessaging::ASFW_ANY);
     }
-    if restore_drag_order(hwnd) { 0 } else { hwnd.0 as isize }
+    let owner = if restore_drag_order(hwnd) { 0 } else { hwnd.0 as isize };
+    (owner, unsafe { windows::Win32::System::Threading::GetCurrentThreadId() })
 }
 
 /// Drags files out as Explorer does: SHDoDragDrop with the shell's own data
@@ -512,7 +513,7 @@ pub fn prepare_drag(hwnd: HWND) -> isize {
 /// taskbar button brings that app's window forward to drop into. Copy, move or
 /// link, as the target chooses. Dedicated STA thread; a slow Drop callback
 /// in another process must never block Winfinder's UI thread.
-pub fn drag_files(owner: isize, paths: &[String]) -> Result<(), String> {
+pub fn drag_files(owner: isize, source_thread: u32, paths: &[String]) -> Result<(), String> {
     use windows::core::HSTRING;
     use windows::Win32::System::Com::IDataObject;
     use windows::Win32::System::Ole::{IDropSource, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE, OleInitialize, OleUninitialize};
@@ -527,6 +528,24 @@ pub fn drag_files(owner: isize, paths: &[String]) -> Result<(), String> {
     struct OleLease;
     impl Drop for OleLease { fn drop(&mut self) { unsafe { OleUninitialize(); } } }
     let _ole = OleLease;
+    // The drag is initiated by a real button press in the WebView. Give this
+    // STA the source's input state (not the external target's), and detach
+    // before returning. The Window thread remains free to run its own loop.
+    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows::Win32::UI::WindowsAndMessaging::{PeekMessageW, MSG, PM_NOREMOVE};
+    let thread = unsafe { GetCurrentThreadId() };
+    let mut message = MSG::default();
+    unsafe { let _ = PeekMessageW(&mut message, None, 0, 0, PM_NOREMOVE); }
+    let attached = unsafe { AttachThreadInput(thread, source_thread, true) }.as_bool();
+    if !attached { return Err("Could not attach shell drag input".into()); }
+    struct InputLease(u32, u32);
+    impl Drop for InputLease { fn drop(&mut self) { unsafe { let _ = AttachThreadInput(self.0, self.1, false); } } }
+    let _input = InputLease(thread, source_thread);
+    #[cfg(debug_assertions)]
+    if std::env::var_os("WINFINDER_DEVTOOLS_PORT").is_some() {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+        eprintln!("shell drag attached: worker={thread}, source={source_thread}, button={}", unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) });
+    }
     unsafe {
         let pidls: Vec<*mut ITEMIDLIST> =
             paths.iter().map(|p| ILCreateFromPathW(&HSTRING::from(p.as_str()))).filter(|p| !p.is_null()).collect();
@@ -538,7 +557,11 @@ pub fn drag_files(owner: isize, paths: &[String]) -> Result<(), String> {
             let items = SHCreateShellItemArrayFromIDLists(&list)?;
             let data: IDataObject = items.BindToHandler(None, &BHID_DataObject)?;
             let owner = if owner == 0 { None } else { Some(HWND(owner as _)) };
-            SHDoDragDrop(owner, &data, None::<&IDropSource>, DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK)?;
+            let effect = SHDoDragDrop(owner, &data, None::<&IDropSource>, DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK)?;
+            #[cfg(debug_assertions)]
+            if std::env::var_os("WINFINDER_DEVTOOLS_PORT").is_some() {
+                eprintln!("shell drag finished: {effect:?}");
+            }
             Ok(())
         })();
         for p in pidls {

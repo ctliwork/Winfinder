@@ -64,6 +64,11 @@ try {
   // [ST-030/BUG-021] While the target's Drop handler is blocked, main-thread
   // IPC must still complete. This command intentionally runs on the UI thread.
   for (let i = 0; i < 150 && !fs.existsSync(marker) && probe.exitCode === null; i++) await pause(100);
+  if (!fs.existsSync(marker) || fs.readFileSync(marker, 'utf8') !== 'busy') {
+    console.log('PROBE DIAGNOSTIC', JSON.stringify({ exitCode: probe.exitCode, stdout, stderr }));
+    console.log('SOURCE TRACE', sourceTrace);
+    console.log('SOURCE EVENTS', await Promise.race([page.evaluate(() => window.__dragEvents), pause(2000).then(() => 'renderer blocked')]));
+  }
   assert.equal(fs.existsSync(marker) && fs.readFileSync(marker, 'utf8'), 'busy', 'target is inside its slow drop callback');
   const response = await Promise.race([page.evaluate(async () => { await window.winApi.clearDragActivation(); return true; }), pause(1300).then(() => false)]);
   assert.equal(response, true, 'main UI thread responds during a slow external drop');
