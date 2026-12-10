@@ -1,6 +1,6 @@
 {
-  "request_id": "2026-12-10-native-background-menu",
-  "validation_run_id": 48462946836,
-  "validated_sha": "783cb633deeda285c4646c2fd31ba2529e3f2269",
-  "notes": "修正資料夾空白處右鍵選單缺少檔案總管命令的問題。補齊檢視、排序方式、分組依據、重新整理、貼上及復原；保留 Windows 原生選單、OneDrive 與第三方 Shell 擴充，避免重複命令。單檔、多選及 Shift 右鍵維持原生操作。\nWindows 自動化驗證：45 項 JavaScript、40 項 Rust、7 項實際原生右鍵操作及預覽、拖曳與檔案操作回歸全部通過。"
+  "request_id": "2026-12-10-tab-groups-lock-terminal-key",
+  "validation_run_id": 48468133645,
+  "validated_sha": "f29d185d84395386d7435b6e9e0dfebb0e2145d6",
+  "notes": "資料夾分頁靠左、終端機分頁靠右，新分頁追加至各自群組最右側；同組內仍可拖曳重排。新增右鍵「鎖定分頁／解除鎖定分頁」及鎖頭提示，避免誤關閉與批次關閉。修正內建終端機 Shift+Enter 換行，Enter 維持原本送出功能。\nWindows 自動化驗證：49 項 JavaScript、40 項 Rust、實際分頁配置、鎖定及 ConPTY LF/CR 輸入測試，與既有介面、檔案操作、原生右鍵、預覽及拖曳回歸均通過。"
 }
