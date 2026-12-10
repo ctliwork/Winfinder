@@ -779,6 +779,29 @@ fn create_main_window(app: &AppHandle) -> tauri::Result<()> {
 // next open is instant. The app then lives in the notification area, and
 // starting it again brings back the window that is already running.
 static KEEP_RUNNING: AtomicBool = AtomicBool::new(true);
+static CLOSE_GUARD_READY: AtomicBool = AtomicBool::new(false);
+
+// Once the frontend is listening, native close requests (including Alt+F4)
+// must wait for its tab check. Before boot the old close behavior is retained.
+#[tauri::command]
+fn enable_window_close_guard() {
+    CLOSE_GUARD_READY.store(true, Ordering::Release);
+}
+
+// Called only after the renderer's confirmation. Do not request another
+// CloseRequested event, which would re-enter the guard.
+#[tauri::command]
+fn finish_window_close(app: AppHandle) -> Result<(), String> {
+    if KEEP_RUNNING.load(Ordering::Relaxed) {
+        let window = app.get_webview_window("main").ok_or("Main window unavailable")?;
+        window.hide().map_err(|e| e.to_string())?;
+        window.emit("window-hidden", ()).map_err(|e| e.to_string())?;
+    } else {
+        app.exit(0);
+    }
+    Ok(())
+}
+
 
 #[tauri::command]
 fn set_keep_running(on: bool) {
@@ -1004,7 +1027,10 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                if window.label() == "main" && KEEP_RUNNING.load(Ordering::Relaxed) {
+                if window.label() == "main" && CLOSE_GUARD_READY.load(Ordering::Acquire) {
+                    api.prevent_close();
+                    let _ = window.emit("window-close-requested", ());
+                } else if window.label() == "main" && KEEP_RUNNING.load(Ordering::Relaxed) {
                     api.prevent_close();
                     let _ = window.hide();
                     let _ = window.emit("window-hidden", ());
@@ -1015,7 +1041,7 @@ pub fn run() {
             places, pin_home, list_dir, list_many, cloud_pin, new_file, dir_size, cancel_dir_sizes, compress, extract, open_terminal, term_open, term_write, term_resize, term_close, native_menu, properties,
             clipboard_write, clipboard_read, clipboard_clear, save_theme, set_ui_scale, preview_available, preview_show, preview_move, preview_hide, preview_warm, cancel_transfer, restore_trash,
             everything_available, everything, content_search, disk_free, disk_space, recent_files, resolve_link, folder_count, thumbnail, open_path, reveal, trash, rename, mkdir,
-            transfer, read_text, rich_preview, media_info, folder_icon, reclaim_focus, clear_drag_activation, drag_files, search, watch, check_update, install_update, set_keep_running, set_run_at_login, snap_layouts, quit
+            transfer, read_text, rich_preview, media_info, folder_icon, reclaim_focus, clear_drag_activation, drag_files, search, watch, check_update, install_update, set_keep_running, set_run_at_login, snap_layouts, quit, enable_window_close_guard, finish_window_close
         ])
         .run(tauri::generate_context!())
         .expect("error while running Winfinder");

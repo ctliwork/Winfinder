@@ -158,6 +158,11 @@
     ...(isWin ? { clearDragActivation: () => invoke('clear_drag_activation').catch(() => {}) } : {}),
     reclaimFocus: () => invoke('reclaim_focus').catch(() => false),
     close: () => win.close(),
+    finishClose: () => invoke('finish_window_close'),
+    onCloseRequested: async (cb) => {
+      await listen('window-close-requested', () => cb());
+      await invoke('enable_window_close_guard');
+    },
     setTheme: (theme) => win.setTheme(theme === 'system' ? null : theme).catch(() => {}),
     onState: (cb) => {
       const update = async () => cb({ maximized: await win.isMaximized() });

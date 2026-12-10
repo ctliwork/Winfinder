@@ -4185,20 +4185,20 @@
   function dialogOpen() { return !dlg.el.hidden && !dlg.el.classList.contains('closing'); }
   $('#dlg-backdrop').addEventListener('mousedown', closeDialog);
 
-  function confirmDialog(message, okLabel) {
+  function confirmDialog(message, okLabel, { defaultCancel = false } = {}) {
     return new Promise((resolve) => {
       let answer = false;
       const w = openDialog(`
         <div class="dlg-msg">${esc(message)}</div>
         <div class="dlg-actions"><button data-act="cancel">取消</button><button class="primary" data-act="ok">${esc(okLabel)}</button></div>`,
       { cls: 'small', onClose: () => resolve(answer) });
-      $('[data-act="ok"]', w).focus();
+      $(`[data-act="${defaultCancel ? 'cancel' : 'ok'}"]`, w).focus();
       w.onclick = (ev) => {
         const a = ev.target.closest('[data-act]')?.dataset.act;
         if (a === 'ok') answer = true;
         if (a) closeDialog();
       };
-      w.onkeydown = (ev) => { if (ev.key === 'Enter') { answer = true; closeDialog(); } };
+      if (!defaultCancel) w.onkeydown = (ev) => { if (ev.key === 'Enter') { answer = true; closeDialog(); } };
     });
   }
 
@@ -4471,11 +4471,27 @@
   }
 
   // ---------- window chrome ----------
+  let closePromptPending = false;
+  async function requestWindowClose() {
+    if (closePromptPending) return;
+    closePromptPending = true;
+    try {
+      const count = tabs.filter(t => t.term).length;
+      if (count) {
+        if (dialogOpen()) { toast('請先關閉目前的對話框'); return; }
+        const confirmed = await confirmDialog(`目前有 ${count} 個終端機分頁，關閉視窗可能中斷終端機工作。確定要關閉嗎？`, '關閉視窗', { defaultCancel: true });
+        if (!confirmed) return;
+      }
+      await (W.finishClose ? W.finishClose() : W.close());
+    } catch (err) { toast(`無法關閉視窗：${err}`); }
+    finally { closePromptPending = false; }
+  }
   $('#caption').addEventListener('click', (ev) => {
     const b = ev.target.closest('[data-act]');
     if (!b) return;
+    if (b.dataset.act === 'close') { requestWindowClose(); return; }
     if (b.dataset.act !== 'max') document.body.classList.add('caption-idle');
-    ({ close: W.close, min: W.minimize, max: W.toggleMaximize })[b.dataset.act]();
+    ({ min: W.minimize, max: W.toggleMaximize })[b.dataset.act]();
   });
   // Windows 11: resting on the maximize button shows the snap layouts, as on
   // other windows (see snap_layouts in lib.rs).
@@ -4531,6 +4547,7 @@
       if (prefs.resetOnClose) resetTabs();
     });
     try {
+      if (W.onCloseRequested) await W.onCloseRequested(requestWindowClose).catch(err => console.warn('Close guard registration failed', err));
       G.places = await api.places();
       // A folder passed in wins; otherwise the startup setting.
       G.booting = true;

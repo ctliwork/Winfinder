@@ -118,4 +118,27 @@ test('[IT-047/CHG-020] file tab lock persists and reset preserves live locked te
   assert.deepEqual(switched, [1]);
 });
 
+test('[IT-048/CHG-021] window close requires confirmation for every terminal tab, including inactive and locked', async () => {
+  const folder = { id: 1 }, term = { id: 2, term: {}, locked: true };
+  const calls = [];
+  let approve;
+  const ctx = vm.createContext({ tabs: [folder, term], closePromptPending: false,
+    dialogOpen: () => false, toast: () => {},
+    confirmDialog: (message, label, options) => { calls.push({ message, label, options }); return new Promise(r => { approve = r; }); },
+    W: { finishClose: async () => calls.push('closed') } });
+  const start = source.indexOf('  async function requestWindowClose(');
+  assert.ok(start >= 0);
+  vm.runInContext(source.slice(start, source.indexOf("  $('#caption').addEventListener", start)), ctx);
+  const cancelled = ctx.requestWindowClose();
+  await ctx.requestWindowClose(); // repeated close cannot stack prompts
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].options.defaultCancel, true);
+  approve(false); await cancelled;
+  assert.equal(calls.length, 1);
+  const confirmed = ctx.requestWindowClose(); approve(true); await confirmed;
+  assert.equal(calls.at(-1), 'closed');
+  ctx.tabs = [folder]; await ctx.requestWindowClose();
+  assert.equal(calls.at(-1), 'closed'); assert.equal(calls.length, 4);
+});
+
 
