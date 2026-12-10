@@ -165,4 +165,4 @@
 - 根因：`winshell.rs::context_menu` 以 `IShellFolder::CreateViewObject` 取得原生背景 IContextMenu；Winfinder 的自訂檔案檢視不具 Explorer 的檢視宿主命令，`renderer/app.js::nativeMenu` 原先又傳空 extras。
 - 修正：同一原生 HMENU 補上缺少的檢視與操作命令，保留現有 Shell 項目；重新利用 Winfinder 排序、分組、剪貼簿、復原與更新流程。
 - 證據：背景選單回歸測試先失敗（實際 extras=[]），修正後本機 45 項 JavaScript 測試通過；新增原生 HMENU 去重與直欄空白處 Windows E2E 驗證。實際 OneDrive 擴充視環境而異，待使用者實機確認。
-- 狀態：NOT_VERIFIED（Windows CI 待執行）；異動：CHG-018。
+- 狀態：VERIFIED（自動化範圍，[RUN-014](reports/RUN-014.md)）；Windows CI 48462946836 全部通過，45 項 JavaScript、40 項 Rust、7 項原生右鍵操作通過；異動：CHG-018。
