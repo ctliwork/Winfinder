@@ -49,6 +49,51 @@ fn shell(kind: &str) -> CommandBuilder {
     }
 }
 
+/// The only startup programs supported by the folder launch menu.
+#[derive(Clone, Copy, Debug, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Launcher {
+    Claude,
+    Codex,
+}
+
+impl Launcher {
+    fn command(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+        }
+    }
+}
+
+/// Use a PowerShell startup command rather than typing into a live terminal.
+/// The directory is passed as data, never interpolated into the command.
+fn assistant_script(launcher: Launcher) -> String {
+    format!(r#"try {{
+        Set-Location -LiteralPath $env:WINFINDER_CLI_CWD -ErrorAction Stop;
+        $tool = Get-Command '{}' -ErrorAction Stop;
+        if ($tool.CommandType -eq 'ExternalScript') {{
+            $shim = [IO.Path]::ChangeExtension($tool.Source, 'cmd');
+            if (Test-Path -LiteralPath $shim -PathType Leaf) {{ $tool = $shim }}
+        }};
+        & $tool
+    }} catch {{ Write-Host ('Winfinder: ' + $_.Exception.Message) -ForegroundColor Red }}"#, launcher.command())
+}
+
+fn startup_shell(kind: &str, cwd: &str, launcher: Option<Launcher>) -> Result<CommandBuilder, String> {
+    let Some(launcher) = launcher else { return Ok(shell(kind)); };
+    if !cfg!(windows) { return Err("CLI launch is supported on Windows".into()); }
+    if !std::path::Path::new(cwd).is_dir() { return Err("Working directory is unavailable".into()); }
+    // AI CLI entry points support PowerShell, including UNC paths and npm shims.
+    // Leave the ordinary terminal's shell preference unchanged.
+    let mut cmd = shell(if kind == "cmd" { "auto" } else { kind });
+    cmd.env("WINFINDER_CLI_CWD", cwd);
+    cmd.arg("-NoExit");
+    cmd.arg("-Command");
+    cmd.arg(assistant_script(launcher));
+    Ok(cmd)
+}
+
 /// The keys typed, as the pseudo console takes them. On Windows it runs in
 /// "win32 input mode" (portable-pty asks for it), where Ctrl+C sent as its
 /// control character is typed as text and doesn't interrupt the command
@@ -80,7 +125,7 @@ struct Data {
 }
 
 impl Terms {
-    pub fn open(&self, app: AppHandle, id: u32, cwd: &str, cols: u16, rows: u16, kind: &str) -> Result<(), String> {
+    pub fn open(&self, app: AppHandle, id: u32, cwd: &str, cols: u16, rows: u16, kind: &str, launcher: Option<Launcher>) -> Result<(), String> {
         let out = app.clone();
         self.start(
             id,
@@ -88,6 +133,7 @@ impl Terms {
             cols,
             rows,
             kind,
+            launcher,
             move |id, bytes| {
                 let data = base64::engine::general_purpose::STANDARD.encode(bytes);
                 let _ = out.emit("term-data", Data { id, data });
@@ -107,6 +153,7 @@ impl Terms {
         cols: u16,
         rows: u16,
         kind: &str,
+        launcher: Option<Launcher>,
         on_data: impl Fn(u32, &[u8]) + Send + 'static,
         on_exit: impl FnOnce(u32) + Send + 'static,
     ) -> Result<(), String> {
@@ -114,7 +161,7 @@ impl Terms {
         let pair = pty
             .openpty(PtySize { rows: rows.max(2), cols: cols.max(10), pixel_width: 0, pixel_height: 0 })
             .map_err(|e| e.to_string())?;
-        let mut cmd = shell(kind);
+        let mut cmd = startup_shell(kind, cwd, launcher)?;
         if std::path::Path::new(cwd).is_dir() {
             cmd.cwd(cwd);
         }
@@ -266,6 +313,16 @@ mod tests {
         }
     }
 
+    #[test]
+    fn assistant_launch_uses_allowlisted_commands_and_rejects_bad_directory() {
+        assert!(assistant_script(Launcher::Claude).contains("Get-Command 'claude'"));
+        assert!(assistant_script(Launcher::Codex).contains("Get-Command 'codex'"));
+        assert!(assistant_script(Launcher::Claude).contains("Set-Location -LiteralPath $env:WINFINDER_CLI_CWD"));
+        assert!(serde_json::from_str::<Launcher>(r#""codex; exit""#).is_err());
+        assert!(startup_shell("auto", "", Some(Launcher::Claude)).is_err());
+        assert!(startup_shell("auto", "", None).is_ok());
+    }
+
     /// A shell starts, runs what is typed and prints its output.
     #[test]
     fn runs_a_shell() {
@@ -285,7 +342,7 @@ mod tests {
         let data = tx.clone();
         let dir = std::env::temp_dir();
         terms
-            .start(7, &dir.to_string_lossy(), 80, 24, "auto", move |_, b| { let _ = data.send(Some(b.to_vec())); }, move |_| { let _ = tx.send(None); })
+            .start(7, &dir.to_string_lossy(), 80, 24, "auto", None, move |_, b| { let _ = data.send(Some(b.to_vec())); }, move |_| { let _ = tx.send(None); })
             .unwrap();
         let mut out = Vec::new();
         let mut answered = false;

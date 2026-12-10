@@ -1859,6 +1859,7 @@
   // The tab says which shell and where: shells set the title to their own
   // path (C:\…\pwsh.exe), which says neither.
   function termTitle(term) {
+    if (term.launcher) return `${term.launcher === 'claude' ? 'Claude Code' : 'Codex CLI'} · ${displayName(term.dir)}`;
     const raw = (term.title || '').trim();
     const exe = /([^\\/]+)\.exe$/i.exec(raw)?.[1]?.toLowerCase();
     const name = { pwsh: 'PowerShell', powershell: 'Windows PowerShell', cmd: '命令提示字元', wsl: 'WSL', bash: 'bash' }[exe];
@@ -1870,11 +1871,20 @@
     if (state.term) return state.term.dir;
     return state.cwd && state.cwd !== HOME && !state.search.results ? state.cwd : G.places?.home || '';
   }
-  async function openTerminalTab(dir = termDir()) {
-    if (!api.termOpen) { openTerminal(dir); return; }
+  // Never pass an arbitrary shell command from a menu or a folder name.
+  function assistantLauncherItems(dir) {
+    if (!isWin || !isTauri || !api.termOpen || !dir || dir === HOME || dir === PC) return [];
+    return [
+      { label: '使用 Claude Code 開啟', action: () => openTerminalTab(dir, 'claude') },
+      { label: '使用 Codex CLI 開啟', action: () => openTerminalTab(dir, 'codex') },
+    ];
+  }
+  async function openTerminalTab(dir = termDir(), launcher = null) {
+    if (launcher !== null && !['claude', 'codex'].includes(launcher)) return;
+    if (!api.termOpen) { if (!launcher) openTerminal(dir); return; }
     const t = newTabState();
     t.cwd = dir;
-    t.term = { id: ++termSeq, dir, title: '' };
+    t.term = { id: ++termSeq, dir, title: '', launcher };
     tabs.splice(tabs.indexOf(state) + 1, 0, t);
     lastBg = null;
     if (!state.term) state.scroll = content.scrollTop;
@@ -1991,7 +2001,7 @@
     xt.onData((d) => term.alive && api.termWrite(term.id, d));
     xt.onResize(({ cols, rows }) => term.alive && api.termResize(term.id, cols, rows));
     xt.onTitleChange((title) => { term.title = title || ''; renderTabs(); });
-    api.termOpen(term.id, term.dir, xt.cols, xt.rows, prefs.shell || 'auto').then((err) => {
+    api.termOpen(term.id, term.dir, xt.cols, xt.rows, prefs.shell || 'auto', term.launcher).then((err) => {
       if (err) { term.alive = false; xt.write(`\r\n無法開啟終端機：${err}\r\n`); }
     });
     applyTerminalFonts([t]);
@@ -3167,6 +3177,7 @@
       { label: '在新分頁中打開', kbd: '滑鼠中鍵', action: () => openTab(path, { activate: false }) },
       { label: G.treeOpen.has(path) ? '摺疊' : '展開', action: () => toggleTree(path) },
       '-',
+      ...(api.termOpen || api.openTerminal ? [{ label: '在終端機中開啟', action: () => openTerminalTab(path) }, ...assistantLauncherItems(path), '-'] : []),
       { label: isWin ? '在檔案總管中打開' : '在系統檔案管理員中打開', action: () => api.open(path) },
       '-',
       { label: pinnedRow || isPinned(path) ? '從快速存取取消釘選' : '釘選到快速存取', action: () => toggleFavorite(path) },
@@ -3348,6 +3359,14 @@
   $('#btn-newfolder').addEventListener('click', newFolder);
   $('#btn-trash').addEventListener('click', trashSelected);
   $('#btn-terminal').addEventListener('click', () => openTerminalTab());
+  $('#btn-terminal').addEventListener('contextmenu', (ev) => {
+    ev.preventDefault();
+    const dir = state.term?.dir || state.cwd;
+    openMenu([
+      { label: '在終端機中開啟', kbd: 'Ctrl+`', action: () => openTerminalTab() },
+      ...assistantLauncherItems(dir),
+    ], ev.clientX, ev.clientY);
+  });
   // The arrow turns once while the folder is read again.
   $('#btn-refresh').addEventListener('click', (ev) => {
     const svg = ev.currentTarget.firstElementChild;

@@ -270,8 +270,8 @@ async fn clear_drag_activation(window: tauri::WebviewWindow) -> Result<(), Strin
 
 // ---------- terminal tabs (see term.rs) ----------
 #[tauri::command]
-async fn term_open(app: AppHandle, terms: tauri::State<'_, term::Terms>, id: u32, cwd: String, cols: u16, rows: u16, shell: String) -> Result<(), String> {
-    terms.open(app, id, &cwd, cols, rows, &shell)
+async fn term_open(app: AppHandle, terms: tauri::State<'_, term::Terms>, id: u32, cwd: String, cols: u16, rows: u16, shell: String, launcher: Option<term::Launcher>) -> Result<(), String> {
+    terms.open(app, id, &cwd, cols, rows, &shell, launcher)
 }
 #[tauri::command]
 async fn term_write(terms: tauri::State<'_, term::Terms>, id: u32, data: String) -> Result<(), String> {

@@ -921,7 +921,7 @@ body.maximized #sidebar { margin-top: 0; margin-bottom: 0; border-radius: 0; }
 #terms { display: none; flex: 1; min-width: 0; position: relative; background: var(--content-bg); }
 body.term-mode #pane1 { display: none; }
 body.term-mode #terms { display: block; }
-.term { position: absolute; inset: 0; padding: 8px 6px 6px 12px; display: none; }
+.term { position: absolute; inset: 0; padding: 8px 6px 24px 12px; display: none; }
 .term.on { display: block; animation: fadeIn 0.18s ease-out; }
 .term .xterm { height: 100%; }
 .term .xterm-viewport { background: transparent !important; }

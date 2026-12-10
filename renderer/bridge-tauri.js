@@ -105,7 +105,7 @@
       previewWarm: (exts) => invoke('preview_warm', { exts }).catch(() => {}),
     } : {}),
     openTerminal: (dir) => invoke('open_terminal', { dir }).then(() => '', (e) => String(e)),
-    termOpen: (id, cwd, cols, rows, shell) => invoke('term_open', { id, cwd, cols, rows, shell }).then(() => '', (e) => String(e)),
+    termOpen: (id, cwd, cols, rows, shell, launcher = null) => invoke('term_open', { id, cwd, cols, rows, shell, launcher }).then(() => '', (e) => String(e)),
     termWrite: (id, data) => invoke('term_write', { id, data }).catch(() => {}),
     termResize: (id, cols, rows) => invoke('term_resize', { id, cols, rows }).catch(() => {}),
     termClose: (id) => invoke('term_close', { id }).catch(() => {}),

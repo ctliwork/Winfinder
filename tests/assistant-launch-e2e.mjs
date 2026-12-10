@@ -1,0 +1,81 @@
+// Real Windows/WebView2/ConPTY check with local CLI stand-ins; no AI credentials or network needed.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
+import { chromium } from 'playwright-core';
+
+const out = path.resolve('e2e-assistant-launch');
+const root = path.join(out, 'workspace');
+const alpha = path.join(root, 'Work & [Alpha]');
+const beta = path.join(root, 'Work [Beta]');
+const bin = path.join(out, 'bin');
+for (const dir of [alpha, beta, bin]) fs.mkdirSync(dir, { recursive: true });
+for (const tool of ['claude', 'codex']) {
+  const marker = path.join(bin, tool + '.cwd');
+  if (fs.existsSync(marker)) fs.unlinkSync(marker);
+  fs.writeFileSync(path.join(bin, tool + '.cmd'), '@echo off\r\n>"%~dp0' + tool + '.cwd" echo "%CD%"\r\necho WINFINDER_' + tool.toUpperCase() + '_READY\r\n');
+}
+fs.writeFileSync(path.join(bin, 'codex.ps1'), "throw 'Use the installed sibling cmd shim'\r\n");
+const env = { ...process.env, WINFINDER_DEVTOOLS_PORT: '9231' };
+const pathKey = Object.keys(env).find(k => k.toLowerCase() === 'path') || 'PATH';
+env[pathKey] = bin + path.delimiter + (env[pathKey] || '');
+const proc = spawn(path.resolve('src-tauri/target/debug/Winfinder.exe'), ['--dir=' + root], { env, stdio: 'ignore' });
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let browser;
+async function waitMarker(tool, dir) {
+  const marker = path.join(bin, tool + '.cwd');
+  for (let i = 0; i < 150 && !fs.existsSync(marker); i++) await sleep(200);
+  assert.ok(fs.existsSync(marker), tool + ' startup command ran');
+  const actual = fs.readFileSync(marker, 'utf8').trim().replace(/^"|"$/g, '');
+  assert.equal(path.normalize(actual).toLowerCase(), dir.toLowerCase(), tool + ' correct working directory');
+}
+try {
+  for (let i = 0; i < 120; i++) {
+    try { browser = await chromium.connectOverCDP('http://127.0.0.1:9231'); break; } catch { await sleep(500); }
+  }
+  assert.ok(browser, 'WebView2 connection');
+  let page;
+  for (let i = 0; i < 120; i++) {
+    page = browser.contexts().flatMap(c => c.pages()).find(p => !p.url().startsWith('devtools'));
+    if (page) break;
+    await sleep(250);
+  }
+  assert.ok(page, 'application page');
+  await page.waitForSelector('#btn-terminal');
+  await page.evaluate(({ alpha, beta, root }) => {
+    const key = 'winfinder:prefs';
+    const prefs = JSON.parse(localStorage.getItem(key) || '{}');
+    Object.assign(prefs, { favorites: [alpha, beta], startup: 'custom', startDir: root, autoUpdate: false, shell: 'powershell', nativePreview: false });
+    localStorage.setItem(key, JSON.stringify(prefs));
+  }, { alpha, beta, root });
+  await page.reload();
+  const folder = name => page.locator('#places .place').filter({ hasText: name }).first();
+  await folder('Work & [Alpha]').waitFor();
+  // [ST-020/CHG-016] Sidebar right click targets a folder without navigating there first.
+  await folder('Work & [Alpha]').click({ button: 'right' });
+  await page.locator('#menu').getByText('使用 Claude Code 開啟', { exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('#tabs .tab.active')?.textContent.includes('Claude Code'));
+  await waitMarker('claude', alpha);
+  // [ST-021/CHG-016] The terminal has a real bottom inset.
+  const spacing = await page.locator('.term.on').evaluate(el => ({
+    padding: parseFloat(getComputedStyle(el).paddingBottom),
+    bottom: el.getBoundingClientRect().bottom - el.querySelector('.xterm').getBoundingClientRect().bottom,
+  }));
+  assert.equal(spacing.padding, 24);
+  assert.ok(spacing.bottom >= 23, 'terminal content does not touch the bottom');
+  await page.locator('#tabs .tab').first().click();
+  await folder('Work [Beta]').click();
+  await page.waitForFunction(() => document.querySelector('#title')?.textContent.includes('Work [Beta]'));
+  // [ST-022/CHG-016] Toolbar right click launches Codex in the current folder.
+  await page.click('#btn-terminal', { button: 'right' });
+  await page.locator('#menu').getByText('使用 Codex CLI 開啟', { exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('#tabs .tab.active')?.textContent.includes('Codex CLI'));
+  await waitMarker('codex', beta);
+  await page.waitForSelector('.term.on .xterm');
+  assert.equal(await page.locator('#tabs .tab').count(), 3, 'both CLI tabs retain the original file tab');
+  console.log('ASSISTANT_LAUNCH_PASS', JSON.stringify({ claude: alpha, codex: beta, spacing }));
+} finally {
+  await browser?.close().catch(() => {});
+  spawnSync('taskkill', ['/PID', String(proc.pid), '/T', '/F'], { stdio: 'ignore' });
+}

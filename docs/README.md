@@ -24,3 +24,5 @@ CHG-009 第一切片已通過 [RUN-005](sdlc/test/reports/RUN-005.md)：原生�
 [RUN-010](sdlc/test/reports/RUN-010.md) 記錄 Winfinder 檔案拖曳、視窗順序與原生檔案投放的 Windows 驗證。
 
 [RUN-011](sdlc/test/reports/RUN-011.md) 記錄直欄固定預覽寬度與水平捲動修正（CHG-015、BUG-017）。
+
+[CHG-016](sdlc/changes/CHG-016.md) 記錄 Claude Code／Codex CLI 快速啟動及終端機留白；驗證記錄見 [RUN-012](sdlc/test/reports/RUN-012.md)。
