@@ -48,7 +48,7 @@ async function openBackgroundTerminal() {
 }
 async function closeConfirmation() {
   const dialog = page.locator('#dlg:not([hidden]):not(.closing) #dlg-window');
-  await dialog.getByText(/目前有 \d+ 個終端機分頁/).waitFor();
+  await dialog.getByText(/目前有 \d+ 個終端機工作階段/).waitFor();
   await visible(true);
   return dialog;
 }
@@ -81,6 +81,23 @@ try {
   await visible(true);
   assert.equal(await page.locator('.terminal-tabs .tab').count(), 1);
   results.push({ name: 'cancel preserves terminal and native window', passed: true });
+  // [ST-036/CHG-028] A hidden panel session still requires confirmation.
+  await page.locator('#btn-terminal').click({ button: 'right' });
+  await page.locator('#menu').getByText('底部面板模式', { exact: true }).click();
+  await page.waitForSelector('body.term-panel-open #terminal-panel-header');
+  await page.locator('#terminal-panel-hide').click();
+  await page.waitForSelector('#terms', { state: 'hidden' });
+  await page.click('#caption [data-act="close"]');
+  const hiddenPanelConfirm = await closeConfirmation();
+  await hiddenPanelConfirm.getByRole('button', { name: '取消', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('#dlg').hidden || document.querySelector('#dlg').classList.contains('closing'));
+  await visible(true);
+  await page.click('#btn-terminal');
+  await page.waitForSelector('.term.on .xterm');
+  await page.locator('#btn-terminal').click({ button: 'right' });
+  await page.locator('#menu').getByText('獨立分頁模式', { exact: true }).click();
+  await page.waitForSelector('.terminal-tabs .tab.active');
+  results.push({ name: 'hidden panel retains the window-close guard and terminal', passed: true });
   // [ST-027/CHG-021] Native CloseRequested (also used by Alt+F4) must not bypass the guard.
   await page.evaluate(() => window.__TAURI__.window.getCurrentWindow().close());
   const confirm = await closeConfirmation();
