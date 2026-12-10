@@ -2025,6 +2025,59 @@
     document.fonts?.load(`${options.fontSize}px ${JSON.stringify(String(prefs.terminalFont || '').trim() || 'Cascadia Mono')}`)
       .then(refit).catch(() => {});
   }
+  // xterm displays composition text in a separate layer while hiding the
+  // actual textarea. Preserve the IME's native selection position visually,
+  // without altering its value, events, or the bytes sent to the shell.
+  function terminalImeCaretOffset(text, value, start, end, direction, origin) {
+    const focus = direction === 'backward' ? start : end;
+    const match = value.lastIndexOf(text);
+    const base = value.slice(origin, origin + text.length) === text ? origin : match >= 0 ? match : origin;
+    return Math.max(0, Math.min(text.length, focus - base));
+  }
+  function attachTerminalImeCaret(xt, el) {
+    const input = xt.textarea || el.querySelector('.xterm-helper-textarea');
+    const view = el.querySelector('.composition-view');
+    const helpers = view?.parentElement;
+    if (!input || !view || !helpers) return;
+    const caret = document.createElement('div');
+    caret.className = 'ime-caret';
+    caret.hidden = true;
+    caret.setAttribute('aria-hidden', 'true');
+    helpers.appendChild(caret);
+    let origin = 0, frame = 0, previous = '';
+    function stop() {
+      if (frame) cancelAnimationFrame(frame);
+      frame = 0; previous = ''; caret.hidden = true;
+    }
+    function update() {
+      frame = 0;
+      if (!el.isConnected || document.activeElement !== input || !view.classList.contains('active')) { stop(); return; }
+      const text = view.textContent || '';
+      const offset = terminalImeCaretOffset(text, input.value, input.selectionStart, input.selectionEnd, input.selectionDirection, origin);
+      const key = `${text}\0${offset}\0${view.style.cssText}`;
+      if (key !== previous) {
+        previous = key;
+        const bounds = view.getBoundingClientRect(), parent = helpers.getBoundingClientRect();
+        let x = bounds.left;
+        if (offset && view.firstChild?.nodeType === 3) {
+          const range = document.createRange();
+          range.setStart(view.firstChild, 0);
+          range.setEnd(view.firstChild, Math.min(offset, view.firstChild.length));
+          x = range.getBoundingClientRect().right;
+        }
+        caret.style.left = `${x - parent.left}px`;
+        caret.style.top = `${bounds.top - parent.top}px`;
+        caret.style.height = `${Math.max(bounds.height, input.offsetHeight, 1)}px`;
+        caret.hidden = false;
+      }
+      frame = requestAnimationFrame(update);
+    }
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(update); };
+    input.addEventListener('compositionstart', () => { origin = input.selectionStart ?? input.value.length; schedule(); });
+    input.addEventListener('compositionupdate', schedule);
+    input.addEventListener('compositionend', stop);
+    input.addEventListener('blur', stop);
+  }
   function startTerm(t) {
     const term = t.term;
     const el = document.createElement('div');
@@ -2039,6 +2092,7 @@
     const fit = new window.FitAddon.FitAddon();
     xt.loadAddon(fit);
     xt.open(el);
+    attachTerminalImeCaret(xt, el);
     Object.assign(term, { el, xt, fit, alive: true });
     try { fit.fit(); } catch {}
     // Copy and paste as in Windows Terminal: Ctrl+C copies a selection (else
@@ -2464,7 +2518,7 @@
   content.addEventListener('dragstart', (ev) => {
     const it = itemFromEl(ev.target);
     ev.preventDefault();
-    if (!it?.entry || isVirtual(it.entry)) return;
+    if (G.dragActive || !it?.entry || isVirtual(it.entry)) return;
     pendingSingle = null;
     if (it.col == null && !state.sel.has(it.entry.path)) setSelection([it.entry.path]);
     cancelSlowRename();
@@ -2475,8 +2529,7 @@
     startNativeDrag(paths);
   });
 
-  // While Windows runs a drag the app gets no answers from its back end until
-  // the drop, so spring-loaded folders couldn't list what they open: the visible
+  // Read ahead for responsive spring-loaded folders: the visible
   // folders (and the levels below) are read ahead when the mouse goes down on an
   // item. The drag itself starts at once (waiting for that read let the mouse
   // come up before it began, and the drag went nowhere).

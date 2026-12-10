@@ -2,7 +2,8 @@ param(
     [Parameter(Mandatory=$true)][long]$Source,
     [Parameter(Mandatory=$true)][int]$ClientX,
     [Parameter(Mandatory=$true)][int]$ClientY,
-    [Parameter(Mandatory=$true)][string]$File
+    [Parameter(Mandatory=$true)][string]$File,
+    [Parameter(Mandatory=$true)][string]$DropMarker
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
@@ -30,7 +31,7 @@ public static class FileDragProbe {
     [DllImport("user32.dll")] private static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
 
     private static void Button(uint flags) { mouse_event(flags, 0, 0, 0, UIntPtr.Zero); }
-    public static void Run(long handle, int x, int y, string file) {
+    public static void Run(long handle, int x, int y, string file, string marker) {
         SetProcessDPIAware();
         IntPtr source = new IntPtr(handle);
         Point start = new Point(x, y);
@@ -50,6 +51,10 @@ public static class FileDragProbe {
             target.DragDrop += (sender, ev) => {
                 var files = ev.Data.GetData(DataFormats.FileDrop) as string[];
                 received = files != null && files.Length == 1 && String.Equals(files[0], file, StringComparison.OrdinalIgnoreCase);
+                // Simulate a synchronous drop target that is busy importing files.
+                System.IO.File.WriteAllText(marker, "busy");
+                System.Threading.Thread.Sleep(3000);
+                System.IO.File.WriteAllText(marker, "done");
             };
             Exception failure = null;
             int step = 0;
@@ -107,4 +112,5 @@ public static class FileDragProbe {
     }
 }
 '@
-[FileDragProbe]::Run($Source, $ClientX, $ClientY, $File)
+[FileDragProbe]::Run($Source, $ClientX, $ClientY, $File, $DropMarker)
+

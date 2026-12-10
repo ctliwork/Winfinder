@@ -104,6 +104,26 @@ try {
   for (let i = 0; i < 100 && fs.statSync(input).size < start + 2; i++) await sleep(100);
   assert.deepEqual([...fs.readFileSync(input).subarray(start)], [10, 13], 'ordinary Enter remains CR');
   console.log('TERMINAL_KEY_PASS', JSON.stringify({ shiftEnter: 10, enter: 13 }));
+  // [ST-029/BUG-020] Drive WebView2's actual composition events and selection.
+  // The committed text must still reach the raw CLI only once.
+  const cdp = await page.context().newCDPSession(page);
+  const text = '中文測試';
+  const caret = page.locator('.term.on .ime-caret');
+  await cdp.send('Input.imeSetComposition', { text, selectionStart: 0, selectionEnd: 0 });
+  await caret.waitFor({ state: 'visible' });
+  const left = await caret.evaluate(el => el.getBoundingClientRect().left);
+  await cdp.send('Input.imeSetComposition', { text, selectionStart: 2, selectionEnd: 2 });
+  await page.waitForFunction(left => document.querySelector('.term.on .ime-caret')?.getBoundingClientRect().left > left + 5, left);
+  const right = await caret.evaluate(el => el.getBoundingClientRect().left);
+  await cdp.send('Input.imeSetComposition', { text, selectionStart: 1, selectionEnd: 1 });
+  await page.waitForFunction(right => document.querySelector('.term.on .ime-caret')?.getBoundingClientRect().left < right - 5, right);
+  const beforeCommit = fs.statSync(input).size;
+  await cdp.send('Input.insertText', { text });
+  await caret.waitFor({ state: 'hidden' });
+  for (let i = 0; i < 100 && fs.statSync(input).size < beforeCommit + Buffer.byteLength(text); i++) await sleep(100);
+  assert.equal(fs.readFileSync(input).subarray(beforeCommit).toString('utf8'), text);
+  await cdp.detach();
+  console.log('IME_CARET_PASS', JSON.stringify({ left, right }));
   // [ST-021/CHG-016] The terminal has a real bottom inset.
   const spacing = await page.locator('.term.on').evaluate(el => ({
     padding: parseFloat(getComputedStyle(el).paddingBottom),

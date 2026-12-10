@@ -13,6 +13,7 @@ const child = spawn(path.resolve('src-tauri/target/debug/Winfinder.exe'), [`--di
 });
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let browser, page;
+let probe;
 let sourceTrace = '';
 child.stderr.on('data', (chunk) => { sourceTrace = (sourceTrace + chunk).slice(-15000); });
 try {
@@ -51,9 +52,24 @@ try {
     `(Get-Process -Id ${child.pid}).MainWindowHandle.ToInt64()`], { encoding: 'utf8' });
   const handle = hwnd.stdout.trim();
   assert.match(handle, /^[1-9]\d*$/, hwnd.stderr);
-  const result = spawnSync('powershell.exe', ['-NoProfile', '-STA', '-Command',
+  const marker = path.join(out, 'drop-marker.txt');
+  if (fs.existsSync(marker)) fs.unlinkSync(marker);
+  probe = spawn('powershell.exe', ['-NoProfile', '-STA', '-Command',
     "& ([ScriptBlock]::Create((Get-Content -Raw -LiteralPath 'tests/native-drag-probe.ps1'))) " +
-      `-Source ${handle} -ClientX ${point.x} -ClientY ${point.y} -File '${file.replaceAll("'", "''")}'`], { encoding: 'utf8', timeout: 25000 });
+      `-Source ${handle} -ClientX ${point.x} -ClientY ${point.y} -File '${file.replaceAll("'", "''")}' -DropMarker '${marker.replaceAll("'", "''")}'`], { stdio: ['ignore', 'pipe', 'pipe'] });
+  let stdout = '', stderr = '';
+  probe.stdout.on('data', data => { stdout += data; });
+  probe.stderr.on('data', data => { stderr += data; });
+  const completion = new Promise(resolve => probe.on('close', status => resolve({status, stdout, stderr})));
+  // [ST-030/BUG-021] While the target's Drop handler is blocked, main-thread
+  // IPC must still complete. This command intentionally runs on the UI thread.
+  for (let i = 0; i < 150 && !fs.existsSync(marker) && probe.exitCode === null; i++) await pause(100);
+  assert.equal(fs.existsSync(marker) && fs.readFileSync(marker, 'utf8'), 'busy', 'target is inside its slow drop callback');
+  const response = await Promise.race([page.evaluate(async () => { await window.winApi.clearDragActivation(); return true; }), pause(1300).then(() => false)]);
+  assert.equal(response, true, 'main UI thread responds during a slow external drop');
+  assert.equal(fs.readFileSync(marker, 'utf8'), 'busy', 'response precedes the external drop completion');
+  console.log('NATIVE DRAG RESPONSIVE PASS');
+  const result = await Promise.race([completion, pause(15000).then(() => ({status:-1,stdout,stderr:'drop probe timed out'}))]);
   console.log(result.stdout);
   await new Promise((resolve) => setImmediate(resolve));
   if (result.status !== 0) {
@@ -64,7 +80,9 @@ try {
   assert.match(result.stdout, /NATIVE DRAG PASS/);
   assert.match(result.stdout, /NATIVE CLICK PASS/);
 } finally {
+  if (probe?.exitCode === null) probe.kill();
   if (page) await page.screenshot({ path: path.join(out, 'page.png'), timeout: 3000 }).catch(() => {});
   if (browser) await browser.close().catch(() => {});
   if (child.pid) spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
 }
+

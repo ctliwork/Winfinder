@@ -930,6 +930,9 @@ body.term-mode #terms { display: block; }
 .term.on { display: block; animation: fadeIn 0.18s ease-out; }
 .term .xterm { height: 100%; }
 .term .xterm-viewport { background: transparent !important; }
+.term .composition-view { background: var(--content-bg); color: var(--text); }
+.term .ime-caret { position: absolute; width: 2px; z-index: 3; background: var(--text); pointer-events: none; box-shadow: 0 0 0 1px var(--content-bg); }
+.term .ime-caret[hidden] { display: none; }
 .tab .term-ico { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
 
 /* Keep fallback identification visible while asynchronous built-in content changes. */

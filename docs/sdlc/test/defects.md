@@ -176,3 +176,16 @@
 - 狀態：VERIFIED（自動化範圍，[RUN-015](reports/RUN-015.md)）；Windows CI 成功，實際 raw-mode CLI 接收到 LF=10 與 CR=13，使用者 Claude Code 實機仍待確認；異動：CHG-019。
 
 BUG-019：前兩次 Windows E2E 未到達按鍵斷言，即因啟動側欄／測試初始化旗標逾時中止。再次修正為等待實際工作階段保存後再更新測試設定，維持 LF/CR 原始斷言不變。
+
+## BUG-020：終端機注音組字游標不可見
+
+- 使用者確認是終端機內組字文字的游標（移動選字位置），不是候選字清單。
+- 原因：xterm vendor CSS 將 helper textarea 設為透明，composition-view 只繪文字且蓋住 terminal cursor。
+- 修正：依 textarea selectionStart/End 與 composition 文字位置顯示獨立游標；組字過程不修改 input value，不攔截事件，結束時清除。IT-049 先失敗後通過；ST-029 用 WebView2 CDP 真實 composition 選位及提交到 raw CLI 的測試，不等同於實際 Microsoft 注音。狀態：NOT_VERIFIED（Windows CI 待執行）。
+
+## BUG-021：Winfinder 視窗失去回應
+
+- 觀察：使用者 v0.3.67 實際視窗沒有回應 Escape 或分頁切換，停在多張圖片選取狀態；Chrome Google Drive 顯示離線暫停上傳。未取得執行緒堆疊，觸發動作待確定。
+- 已確認的架構風險：lib.rs drag_files 使用 on_ui 直接執行 winshell::drag_files 的同步 SHDoDragDrop；外部 Drop 目的程式慢速回覆可阻塞主視窗。
+- 修正：原生視窗順序仍在 UI thread 處理；Shell 物件與拖放同步呼叫在專用 OleInitialize STA thread 建立及執行，不跨 thread 傳 COM interface。單次拖放 guard 避免重入。ST-030 慢速外部 Drop 中要求 UI thread IPC 回應；保留原有真實原生傳檔與順序測試。
+- 狀態：NOT_VERIFIED（Windows CI 待執行），不宣稱已確認整個使用者卡死事件的根因。

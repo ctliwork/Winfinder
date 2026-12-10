@@ -292,7 +292,16 @@ async fn term_close(terms: tauri::State<'_, term::Terms>, id: u32) -> Result<(),
 #[tauri::command]
 async fn drag_files(window: tauri::WebviewWindow, paths: Vec<String>) -> Result<(), String> {
     #[cfg(windows)]
-    return on_ui(window, move |h| winshell::drag_files(h, &paths)).await?;
+    {
+        let owner = on_ui(window, winshell::prepare_drag).await?;
+        // Do not hold the UI thread in the Shell's synchronous drag loop.
+        // A new thread is required because OLE uses a single-threaded apartment.
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::Builder::new().name("shell-drag".into()).spawn(move || {
+            let _ = tx.send(winshell::drag_files(owner, &paths));
+        }).map_err(|e| e.to_string())?;
+        return blocking(move || rx.recv().map_err(|e| e.to_string())).await??;
+    }
     #[cfg(not(windows))]
     {
         let _ = (window, paths);

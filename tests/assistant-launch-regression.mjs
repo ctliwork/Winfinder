@@ -141,4 +141,17 @@ test('[IT-048/CHG-021] window close requires confirmation for every terminal tab
   assert.equal(calls.at(-1), 'closed'); assert.equal(calls.length, 4);
 });
 
+test('[IT-049/BUG-020] composition caret uses the native input selection offset, including retained text', () => {
+  const ctx = vm.createContext({});
+  vm.runInContext(fn('terminalImeCaretOffset'), ctx);
+  const offset = ctx.terminalImeCaretOffset;
+  assert.equal(offset('中文測試', 'old中文測試', 3, 3, 'none', 3), 0);
+  assert.equal(offset('中文測試', 'old中文測試', 5, 5, 'none', 3), 2);
+  assert.equal(offset('中文測試', 'old中文測試', 4, 6, 'backward', 3), 1);
+  assert.equal(offset('中文測試', 'old中文測試', 7, 7, 'none', 3), 4);
+  assert.equal(offset('中文', '中文中文', 3, 3, 'none', 2), 1);
+  assert.match(source, /attachTerminalImeCaret\(xt, el\)/);
+  assert.match(css, /\.term \.ime-caret\s*\{/);
+});
+
 
