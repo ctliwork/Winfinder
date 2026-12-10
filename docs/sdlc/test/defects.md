@@ -174,3 +174,5 @@
 - 修正：獨立 Shift+Enter 傳送 LF（Ctrl+J），符合 [Claude Code 終端機文件](https://code.claude.com/docs/en/terminal-config) 的換行方式；普通 Enter 仍交給 xterm，保留其他按鍵及 IME。
 - 證據：IT-044 修正前失敗、修正後通過；本機 46 項 JavaScript 測試通過。ST-023 設計為真實 Windows WebView2／Tauri IPC／ConPTY 與 raw-mode CLI 替身驗證 LF 與 CR。
 - 狀態：NOT_VERIFIED（Windows CI 待執行）；異動：CHG-019。
+
+BUG-019：前兩次 Windows E2E 未到達按鍵斷言，即因啟動側欄／測試初始化旗標逾時中止。再次修正為等待實際工作階段保存後再更新測試設定，維持 LF/CR 原始斷言不變。

@@ -59,18 +59,19 @@ try {
   }
   assert.ok(page, 'application page');
   await page.waitForSelector('#btn-terminal');
-  // Set preferences before the reloaded app reads them; its asynchronous boot
-  // saves a session and could overwrite preferences written into a live page.
-  await page.addInitScript(({ alpha, beta, root }) => {
+  // Wait for startup's session write before changing persisted preferences.
+  await page.waitForFunction(root => {
+    const prefs = JSON.parse(localStorage.getItem('winfinder:prefs') || '{}');
+    return !!document.querySelector('#tabs .tab') && prefs.session?.tabs?.some(t => t.dir?.toLowerCase() === root.toLowerCase());
+  }, root);
+  await page.evaluate(({ alpha, beta, root }) => {
     const key = 'winfinder:prefs';
     const prefs = JSON.parse(localStorage.getItem(key) || '{}');
     Object.assign(prefs, { favorites: [alpha, beta], sidebarHidden: false, startup: 'custom', startDir: root, autoUpdate: false, shell: 'powershell', nativePreview: false });
     localStorage.setItem(key, JSON.stringify(prefs));
-    window.__assistantBooted = false;
-    window.__finderReady = () => { window.__assistantBooted = true; };
   }, { alpha, beta, root });
   await page.reload();
-  await page.waitForFunction(() => window.__assistantBooted === true);
+  await page.waitForSelector('#tabs .tab');
   await page.evaluate(() => {
     const Terminal = window.Terminal;
     window.__launchTerms = [];
@@ -110,6 +111,9 @@ try {
   }));
   assert.equal(spacing.padding, 24);
   assert.ok(spacing.bottom >= 23, 'terminal content does not touch the bottom');
+  // [ST-024/CHG-020] New folder tabs stay in the left group even when a terminal is selected.
+  await page.click('#tab-new');
+  await page.waitForFunction(() => document.querySelectorAll('.folder-tabs .tab').length === 2);
   await page.locator('#tabs .tab').first().click();
   await folder('Work [Beta]').click();
   await page.waitForFunction(() => document.querySelector('#title')?.textContent.includes('Work [Beta]'));
@@ -119,10 +123,38 @@ try {
   await page.waitForFunction(() => document.querySelector('#tabs .tab.active')?.textContent.includes('Codex CLI'));
   await waitMarker('codex', beta);
   await page.waitForSelector('.term.on .xterm');
-  assert.equal(await page.locator('#tabs .tab').count(), 3, 'both CLI tabs retain the original file tab');
+  assert.equal(await page.locator('#tabs .tab').count(), 4, 'both CLI tabs retain the file tabs');
+  const groups = await page.evaluate(() => {
+    const folders = document.querySelector('.folder-tabs'), terminals = document.querySelector('.terminal-tabs');
+    return { folders: [...folders.querySelectorAll('.tab')].map(t => t.textContent.trim()),
+      terms: [...terminals.querySelectorAll('.tab')].map(t => t.textContent.trim()),
+      left: folders.getBoundingClientRect().left, right: terminals.getBoundingClientRect().right,
+      bar: document.querySelector('#tabs').getBoundingClientRect().toJSON() };
+  });
+  assert.equal(groups.folders.length, 2);
+  assert.match(groups.terms[0], /Claude Code/); assert.match(groups.terms[1], /Codex CLI/);
+  assert.ok(Math.abs(groups.left - groups.bar.left) <= 2 && Math.abs(groups.right - groups.bar.right) <= 2, 'groups align with opposite edges');
+  // [ST-025/CHG-020] Lock prevents middle-click and bulk-close; unlocking allows closing.
+  const folderTab = page.locator('.folder-tabs .tab').first();
+  await folderTab.click({ button: 'right' });
+  await page.locator('#menu').getByText('鎖定分頁', { exact: true }).click();
+  await page.waitForSelector('.folder-tabs .tab.locked');
+  await folderTab.click({ button: 'middle' });
+  assert.equal(await page.locator('.folder-tabs .tab').count(), 2);
+  const terminalTab = page.locator('.terminal-tabs .tab').last();
+  await terminalTab.click({ button: 'right' });
+  await page.locator('#menu').getByText('關閉其他分頁', { exact: true }).click();
+  await page.waitForFunction(() => document.querySelectorAll('#tabs .tab').length === 2);
+  assert.equal(await page.locator('.folder-tabs .tab.locked').count(), 1);
+  await folderTab.click({ button: 'right' });
+  await page.locator('#menu').getByText('解除鎖定分頁', { exact: true }).click();
+  await folderTab.click({ button: 'middle' });
+  await page.waitForFunction(() => document.querySelectorAll('#tabs .tab').length === 1);
+  console.log('TAB_GROUP_LOCK_PASS', JSON.stringify(groups));
   console.log('ASSISTANT_LAUNCH_PASS', JSON.stringify({ claude: alpha, codex: beta, spacing }));
 } finally {
   await browser?.close().catch(() => {});
   spawnSync('taskkill', ['/PID', String(proc.pid), '/T', '/F'], { stdio: 'ignore' });
 }
+
 

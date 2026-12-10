@@ -33,7 +33,7 @@ test('[IT-040/CHG-016] terminal tabs do not accept arbitrary launcher text and o
   const ctx = vm.createContext({ api: { termOpen() {} }, newTabState: () => ({}), state: original,
     tabs: [original], termSeq: 0, lastBg: null, content: {scrollTop: 11}, showTerm: t => opened.push(t),
     termDir: () => 'C:\\work' });
-  vm.runInContext(fn('openTerminalTab'), ctx);
+  vm.runInContext(fn('insertTab') + '\n' + fn('openTerminalTab'), ctx);
   await ctx.openTerminalTab('C:\\other', 'codex; exit');
   assert.equal(opened.length, 0);
   await ctx.openTerminalTab('C:\\project', 'codex');
@@ -73,4 +73,49 @@ test('[IT-044/BUG-019] Shift+Enter writes one LF, ordinary Enter stays with xter
   }
   assert.equal(calls.length, 1);
 });
+
+test('[IT-045/CHG-020] new tabs append within their own ordered group', () => {
+  const a = { id: 1 }, b = { id: 2, term: {} }, c = { id: 3 }, d = { id: 4, term: {} };
+  const ctx = vm.createContext({ tabs: [a, b] });
+  vm.runInContext(fn('insertTab') + '\n' + fn('moveTabWithinGroup'), ctx);
+  ctx.insertTab(c); ctx.insertTab(d);
+  assert.deepEqual(ctx.tabs.map(t => t.id), [1, 3, 2, 4]);
+  ctx.moveTabWithinGroup(d, 0);
+  assert.deepEqual(ctx.tabs.map(t => t.id), [1, 3, 4, 2]);
+  ctx.moveTabWithinGroup(a, 99);
+  assert.deepEqual(ctx.tabs.map(t => t.id), [3, 1, 4, 2]);
+});
+
+test('[IT-046/CHG-020] locked tabs cannot be closed accidentally or by close others', async () => {
+  const locked = { id: 1, locked: true }, term = { id: 2, term: {} }, keep = { id: 3 };
+  const ended = [], remembered = [];
+  const ctx = vm.createContext({ tabs: [locked, keep, term], state: keep,
+    toast() {}, rememberClosed: t => remembered.push(t.id), endTerm: t => ended.push(t.id),
+    switchTab: async () => {}, renderTabs() {} });
+  vm.runInContext(fn('closeTab') + '\n' + fn('closeOtherTabs'), ctx);
+  await ctx.closeTab(locked);
+  assert.equal(ctx.tabs.length, 3);
+  await ctx.closeOtherTabs(keep);
+  assert.deepEqual(ctx.tabs.map(t => t.id), [1, 3]);
+  assert.deepEqual(ended, [2]);
+  assert.deepEqual(remembered, [2]);
+});
+
+test('[IT-047/CHG-020] file tab lock persists and reset preserves live locked terminals', async () => {
+  const folder = { id: 1, cwd: '/folder', search: {}, locked: true };
+  const terminal = { id: 2, term: {}, locked: true };
+  const unlocked = { id: 3, cwd: '/other', search: {} };
+  const ended = [], switched = [];
+  const ctx = vm.createContext({ tabs: [folder, unlocked, terminal], state: unlocked,
+    G: {}, prefs: {}, HOME: 'home', $: () => null, savePrefs() {}, startupDir: () => 'home',
+    endTerm: t => ended.push(t.id), switchTab: async t => switched.push(t.id), renderTabs() {} });
+  vm.runInContext(fn('saveSession') + '\n' + fn('resetTabs'), ctx);
+  ctx.saveSession();
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.prefs.session.tabs)), [{ dir: '/folder', locked: true }, { dir: '/other', locked: false }]);
+  await ctx.resetTabs();
+  assert.deepEqual(ctx.tabs.map(t => t.id), [1, 2]);
+  assert.deepEqual(ended, [3]);
+  assert.deepEqual(switched, [1]);
+});
+
 

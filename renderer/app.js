@@ -68,6 +68,7 @@
       colLists: [],
       search: { query: '', scope: 'folder', results: null, busy: false, filters: {} },
       scroll: 0,
+      locked: false,
       view: null,           // this tab's view; null = the default (prefs.view)
     };
   }
@@ -1704,11 +1705,42 @@
   // Only tabs that weren't on screen before get the entry animation; redrawing
   // the bar on every navigation used to make all tabs jump.
   const shownTabs = new Set();
+  function insertTab(t) {
+    const firstTerminal = tabs.findIndex(x => !!x.term);
+    tabs.splice(t.term || firstTerminal < 0 ? tabs.length : firstTerminal, 0, t);
+  }
+  function moveTabWithinGroup(t, position) {
+    const old = tabs.indexOf(t);
+    if (old < 0) return;
+    tabs.splice(old, 1);
+    const firstTerminal = tabs.findIndex(x => !!x.term);
+    const boundary = firstTerminal < 0 ? tabs.length : firstTerminal;
+    const start = t.term ? boundary : 0;
+    const count = t.term ? tabs.length - boundary : boundary;
+    tabs.splice(start + Math.max(0, Math.min(position, count)), 0, t);
+  }
+  function toggleTabLock(t) {
+    t.locked = !t.locked;
+    renderTabs();
+  }
   function renderTabs() {
-    $('#tabs').innerHTML = tabs.map((t) => `
-      <div class="tab${t === state ? ' active' : ''}${shownTabs.has(t.id) ? '' : ' new'}" data-tab="${t.id}" title="${esc(t.term ? `終端機：${t.term.dir}` : t.cwd === HOME ? '常用' : t.cwd || '')}">
-        ${t.term ? TERM_ICON : t.search.smart ? I.sidebar('smart') : !t.cwd ? I.sidebar('home') : folderIco(t.cwd, 16)}<span>${esc(tabTitle(t))}</span>
-      </div>`).join('');
+    const bar = $('#tabs');
+    const oldScroll = [...bar.querySelectorAll('.tab-group')].map(el => el.scrollLeft);
+    const tabHtml = (t) => `
+      <div class="tab${t === state ? ' active' : ''}${shownTabs.has(t.id) ? '' : ' new'}${t.locked ? ' locked' : ''}" data-tab="${t.id}" title="${esc((t.locked ? '已鎖定 · ' : '') + (t.term ? `終端機：${t.term.dir}` : t.cwd === HOME ? '常用' : t.cwd || ''))}">
+        ${t.term ? TERM_ICON : t.search.smart ? I.sidebar('smart') : !t.cwd ? I.sidebar('home') : folderIco(t.cwd, 16)}<span>${esc(tabTitle(t))}</span>${t.locked ? '<svg class="tab-lock" viewBox="0 0 16 16" aria-label="已鎖定"><rect x="4" y="7" width="8" height="6" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>' : ''}
+      </div>`;
+    bar.innerHTML = `<div class="tab-group folder-tabs">${tabs.filter(t => !t.term).map(tabHtml).join('')}</div><div class="tab-group terminal-tabs">${tabs.filter(t => t.term).map(tabHtml).join('')}</div>`;
+    [...bar.querySelectorAll('.tab-group')].forEach((group, i) => {
+      group.scrollLeft = oldScroll[i] || 0;
+      if (group.querySelector('.tab.new')) group.scrollLeft = group.scrollWidth;
+      const active = group.querySelector('.tab.active');
+      if (active && !group.querySelector('.tab.new')) {
+        const a = active.getBoundingClientRect(), g = group.getBoundingClientRect();
+        if (a.left < g.left) group.scrollLeft -= g.left - a.left;
+        else if (a.right > g.right) group.scrollLeft += a.right - g.right;
+      }
+    });
     saveSession();
     shownTabs.clear();
     tabs.forEach((t) => shownTabs.add(t.id));
@@ -1717,7 +1749,6 @@
 
   async function switchTab(t) {
     if (t === state) return;
-    lastBg = null;
     if (!state.term) state.scroll = content.scrollTop;
     state = t;
     if (showTerm(t)) return;
@@ -1737,7 +1768,7 @@
     const kept = tabs.filter((t) => !t.term); // a terminal's shell doesn't outlive the app
     prefs.session = {
       active: Math.max(0, kept.indexOf(state)),
-      tabs: kept.map((t) => (t.search.smart ? { dir: t.cwd || HOME, smart: t.search.smart } : { dir: t.cwd || HOME })),
+      tabs: kept.map((t) => ({ dir: t.cwd || HOME, ...(t.search.smart ? { smart: t.search.smart } : {}), locked: !!t.locked })),
     };
     savePrefs();
   }
@@ -1747,6 +1778,7 @@
     let active = null;
     for (const [i, s] of saved.entries()) {
       state = newTabState();
+      state.locked = !!s.locked;
       const sf = s.smart && smartById(s.smart);
       const ok = sf ? await openSmart(sf, { silent: true }) : await navigate(s.dir, { root: s.dir, silent: true });
       if (!ok) continue; // folder gone or unreachable
@@ -1761,14 +1793,10 @@
     return true;
   }
 
-  let lastBg = null; // keeps background tabs in the order they were opened, like browsers
   async function openTab(dir = HOME, { activate = true, smart = null } = {}) {
     const t = newTabState();
     const go = (silent) => (smart ? openSmart(smart, { silent }) : navigate(dir, { root: dir, silent }));
-    let at = tabs.indexOf(state) + 1;
-    if (!activate && lastBg?.opener === state && tabs.includes(lastBg.tab)) at = tabs.indexOf(lastBg.tab) + 1;
-    tabs.splice(at, 0, t);
-    lastBg = activate ? null : { opener: state, tab: t };
+    insertTab(t);
     if (activate) {
       if (!state.term) state.scroll = content.scrollTop;
       state = t;
@@ -1790,22 +1818,21 @@
   const closedTabs = [];
   function rememberClosed(t) {
     if (t.term || (t.cwd === HOME && !t.search.smart)) return;
-    closedTabs.push({ dir: t.cwd || HOME, smart: t.search.smart || null, at: tabs.indexOf(t) });
+    closedTabs.push({ dir: t.cwd || HOME, smart: t.search.smart || null });
     if (closedTabs.length > 20) closedTabs.shift();
   }
   async function reopenTab() {
     const c = closedTabs.pop();
     if (!c) return;
     await openTab(c.dir, { smart: c.smart && smartById(c.smart) });
-    // Back where it was in the row.
-    tabs.splice(tabs.indexOf(state), 1);
-    tabs.splice(Math.min(c.at, tabs.length), 0, state);
-    renderTabs();
   }
 
-  async function closeTab(t) {
-    rememberClosed(t);
+  async function closeTab(t, { processExited = false } = {}) {
+    if (!tabs.includes(t)) return;
+    if (t.locked && !processExited) { toast('分頁已鎖定，請先解除鎖定'); return; }
     if (tabs.length === 1) { // keep the window open: the last tab becomes Home
+      rememberClosed(t);
+      t.locked = false;
       endTerm(t);
       showTerm(t);
       t.history = []; t.hIndex = -1;
@@ -1818,7 +1845,9 @@
       el.classList.add('closing');
       await new Promise((r) => setTimeout(r, 150));
       if (!tabs.includes(t)) return;
+      if (t.locked && !processExited) { renderTabs(); return; }
     }
+    rememberClosed(t);
     const i = tabs.indexOf(t);
     tabs.splice(i, 1);
     endTerm(t);
@@ -1830,11 +1859,30 @@
     }
   }
 
+  async function closeOtherTabs(t) {
+    if (!tabs.includes(t)) return;
+    await switchTab(t);
+    for (const other of [...tabs].reverse()) {
+      if (other === t || other.locked) continue;
+      rememberClosed(other);
+      tabs.splice(tabs.indexOf(other), 1);
+      endTerm(other);
+    }
+    renderTabs();
+  }
+
   // Closing the window (it stays running, see keepRunning) starts over: one tab,
   // in the folder the app opens at, so reopening it is like a fresh start.
   async function resetTabs() {
     const start = startupDir();
-    lastBg = null;
+    const locked = tabs.filter(t => t.locked);
+    if (locked.length) {
+      for (const t of tabs) if (!t.locked) endTerm(t);
+      tabs.splice(0, tabs.length, ...locked);
+      if (!locked.includes(state)) await switchTab(locked[0]);
+      else renderTabs();
+      return;
+    }
     tabs.forEach(endTerm);
     state = newTabState();
     showTerm(state);
@@ -1903,8 +1951,7 @@
     const t = newTabState();
     t.cwd = dir;
     t.term = { id: ++termSeq, dir, title: '', launcher };
-    tabs.splice(tabs.indexOf(state) + 1, 0, t);
-    lastBg = null;
+    insertTab(t);
     if (!state.term) state.scroll = content.scrollTop;
     state = t;
     showTerm(t);
@@ -2063,7 +2110,7 @@
     const t = termById(id);
     if (!t) return;
     t.term.alive = false;
-    closeTab(t);
+    closeTab(t, { processExited: true });
   });
   new ResizeObserver(() => fitTerm(state)).observe(termsEl);
   // Files dropped on a terminal are typed into it, quoted, as in Windows Terminal.
@@ -3282,11 +3329,10 @@
       window.removeEventListener('mouseup', up);
       if (!dragging) return;
       // Drop position: before the first tab whose middle is right of the pointer.
-      const others = $$('.tab', $('#tabs')).filter((x) => x !== el);
+      const others = $$('.tab', el.parentElement).filter((x) => x !== el);
       let idx = others.findIndex((x) => { const r = x.getBoundingClientRect(); return e.clientX < r.left + r.width / 2; });
       if (idx < 0) idx = others.length;
-      tabs.splice(tabs.indexOf(t), 1);
-      tabs.splice(idx, 0, t);
+      moveTabWithinGroup(t, idx);
       renderTabs();
     };
     window.addEventListener('mousemove', move);
@@ -3301,8 +3347,9 @@
       { label: '新分頁', kbd: 'Ctrl+T', action: () => openTab(newTabDir()) },
       { label: '複製分頁', action: () => openTab(t.cwd || HOME, { smart: smartById(t.search.smart) }) },
       '-',
-      { label: '關閉分頁', kbd: '滑鼠中鍵', action: () => closeTab(t) },
-      { label: '關閉其他分頁', disabled: tabs.length < 2, action: async () => { tabs.filter((x) => x !== t).reverse().forEach(rememberClosed); /* reopened first to last */ tabs.splice(0, tabs.length, t); await switchTab(t); renderTabs(); } },
+      { label: t.locked ? '解除鎖定分頁' : '鎖定分頁', action: () => toggleTabLock(t) },
+      { label: '關閉分頁', kbd: '滑鼠中鍵', disabled: !!t.locked, action: () => closeTab(t) },
+      { label: '關閉其他分頁', disabled: !tabs.some(x => x !== t && !x.locked), action: () => closeOtherTabs(t) },
       '-',
       { label: '重新打開關閉的分頁', kbd: 'Ctrl+Shift+T', disabled: !closedTabs.length, action: reopenTab },
     ], ev.clientX, ev.clientY);
