@@ -157,6 +157,12 @@ try {
   // [ST-035/CHG-028] Switch the running raw CLI to the bottom panel without restarting.
   await page.locator('.term.on .xterm-helper-textarea').focus();
   await page.keyboard.press('Control+,');
+  // A recorded shortcut persists; reset restores the user's default.
+  await page.locator('[data-terminal-shortcut]').focus();
+  await page.keyboard.press('Control+Alt+j');
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('winfinder:prefs')).terminalContextShortcut === 'Ctrl+Alt+J');
+  await page.locator('[data-act="reset-terminal-shortcut"]').click();
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('winfinder:prefs')).terminalContextShortcut === 'Ctrl+Alt+I');
   await page.locator('select[data-pref="terminalPresentation"]').selectOption('panel');
   await page.locator('#dlg [data-act="close"]').click();
   await page.waitForSelector('body.term-panel-open #terminal-panel-header');
@@ -168,6 +174,13 @@ try {
     term: document.querySelector('#terms').getBoundingClientRect().toJSON(),
   }));
   assert.ok(layout.file.height > 0 && layout.term.height > 0 && layout.file.bottom < layout.term.top);
+  const grip = await page.locator('#terminal-panel-grip').boundingBox();
+  assert.ok(grip, 'resizable panel separator');
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2 - 30, { steps: 5 });
+  await page.mouse.up();
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('winfinder:prefs')).terminalPanelHeight > 280);
   // Folder navigation remains independent and the raw CLI receives the exact path without CR.
   await folder('Work [Beta]').click();
   await page.waitForFunction(() => document.querySelector('#title')?.textContent.includes('Work [Beta]'));

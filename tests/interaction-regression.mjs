@@ -254,6 +254,7 @@ test('[IT-016/BUG-009] file copy, cut and paste suppress WebView default clipboa
   const calls = [];
   const context = vm.createContext({
     G: {}, state: {}, dialogOpen: () => false,
+    lastTerminal: () => ({ term: {} }), terminalContextChord: () => '', prefs: { terminalContextShortcut: 'Ctrl+Alt+I' },
     document: { addEventListener: (_name, cb) => { handler = cb; } },
     copySelected: (op) => calls.push(op), paste: () => calls.push('paste'),
   });
