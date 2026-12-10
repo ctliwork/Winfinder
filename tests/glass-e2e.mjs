@@ -404,9 +404,24 @@ try {
   assert.equal(await page.locator('#pathbar .crumb[hidden]').count(), 0);
   await cdp.send('Emulation.setDeviceMetricsOverride', { width: 680, height: 740, deviceScaleFactor: 1, mobile: false });
   await page.locator('#pathbar .path-overflow').waitFor({ state: 'visible' });
-  const target = folded.hidden.find(c => c.label.startsWith('Overflow-')) || folded.hidden.at(-1);
+  await page.waitForFunction(() => {
+    const bar = document.querySelector('#pathbar'), current = bar.querySelector('.crumb:last-child');
+    return innerWidth === 680 && current.getBoundingClientRect().right <= bar.getBoundingClientRect().right + 1;
+  });
+  const hiddenNow = await page.locator('#pathbar .crumb[hidden]').evaluateAll(cs => cs.map(c => c.dataset.path));
+  assert.ok(hiddenNow.length > 0, 'second resize hides intermediate ancestors');
   await page.locator('#pathbar .path-overflow').click();
-  await page.locator('#menu .mi').filter({ hasText: target.label }).click();
+  const menu = await page.evaluate(() => ({
+    hidden: document.querySelector('#menu').hidden,
+    paths: [...document.querySelectorAll('#menu .mi[title]')].map(el => el.title),
+    actualHidden: [...document.querySelectorAll('#pathbar .crumb[hidden]')].map(c => c.dataset.path),
+  }));
+  console.log('BREADCRUMB_MENU', JSON.stringify(menu));
+  assert.equal(menu.hidden, false, 'overflow menu opens');
+  assert.deepEqual(menu.paths, menu.actualHidden, 'menu lists exactly the currently hidden ancestors');
+  const target = { path: menu.paths.find(p => p.includes('Overflow-')) || menu.paths.at(-1) };
+  const menuItem = page.locator('#menu .mi[title]').filter({ hasText: path.basename(target.path) });
+  await menuItem.click();
   await page.waitForFunction(p => document.querySelector('#pathbar .crumb:last-child')?.dataset.path?.toLowerCase() === p.toLowerCase(), target.path);
   await cdp.send('Emulation.clearDeviceMetricsOverride');
   report.push({ name: 'breadcrumb-overflow', passed: true, hidden: folded.hidden.length });
