@@ -1,6 +1,6 @@
 {
-  "request_id": "2026-12-10-resource-lifecycle-terminal-paste",
-  "validation_run_id": 48489938226,
-  "validated_sha": "68420fe43f85c6fd2cf2e0f50693736b5d324d25",
-  "notes": "重大穩定性修正：原生拖曳移至專用 OLE STA 執行緒，避免慢速目標阻塞主視窗；修正預覽監聽器、影像及字型資源釋放、快取預算、圖像並行工作、COM 生命週期與背景預讀；限制原生預覽工作佇列及故障重建次數。終端機新增關閉視窗確認、注音組字游標顯示，並修正單次右鍵重複貼上。保留獨立右鍵連續貼上及選取文字複製。\nWindows 驗證：55 項 JavaScript、41 項 Rust、120 次 WebView2 預覽釋放壓力測試、真實 ConPTY 右鍵貼上、IME 組字及原生拖曳回應性全部通過。使用者原始 10GB 事故未有 dump，實際長時間工作負載仍需確認。"
+  "request_id": "2026-12-10-top-address-bar",
+  "validation_run_id": 48501643551,
+  "validated_sha": "835c78a0458e26b1191a5ee4c979ed8e02e3b79c",
+  "notes": "路徑列由底部移至上方工具列正下方，底部保留狀態列。保留路徑編輯、麵包屑導航、拖放與預覽行為。\nWindows 完整回歸：55 項 JavaScript、41 項 Rust、三種主題及三種視窗寬度版面測試、Ctrl+L 路徑導航、原生右鍵及拖放均通過。"
 }
