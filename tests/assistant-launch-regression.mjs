@@ -57,7 +57,7 @@ test('[IT-044/BUG-019] Shift+Enter writes one LF, ordinary Enter stays with xter
     xt: { attachCustomKeyEventHandler: fn => { keyboard = fn; }, hasSelection: () => false },
   });
   const start = source.indexOf('    xt.attachCustomKeyEventHandler(');
-  const end = source.indexOf('\n    // Right-click:', start);
+  const end = source.indexOf('\n    attachTerminalClipboard(', start);
   assert.ok(start >= 0 && end > start);
   vm.runInContext(source.slice(start, end), ctx);
   let prevented = 0;
