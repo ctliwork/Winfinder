@@ -34,3 +34,5 @@ CHG-009 第一切片已通過 [RUN-005](sdlc/test/reports/RUN-005.md)：原生�
 [v0.3.65 更新說明](sdlc/releases/v0.3.65.md)：直欄寬度繼承及 200px 預設已發布。
 
 [v0.3.66 更新說明](sdlc/releases/v0.3.66.md)：原生背景右鍵選單缺少檔案總管檢視命令已修正並發布。
+
+[CHG-020](sdlc/changes/CHG-020.md) 記錄分頁左右分組與鎖定；[RUN-015](sdlc/test/reports/RUN-015.md) 記錄終端機換行（BUG-019）及分頁驗證。
