@@ -6,6 +6,8 @@ on:
     paths:
       - 'renderer/index.html'
       - 'renderer/app.js'
+      - 'renderer/preview.js'
+      - 'src-tauri/src/thumb.rs'
       - 'renderer/bridge-tauri.js'
       - 'tests/native-drag-e2e.mjs'
       - 'tests/native-drag-probe.ps1'
@@ -56,6 +58,7 @@ jobs:
         run: |
           node --check renderer/early.js
           node --check renderer/app.js
+          node --check renderer/preview.js
           node --check tests/glass-e2e.mjs
           node --check .github/scripts/prepare-release.mjs
           node --check .github/scripts/verify-release.mjs

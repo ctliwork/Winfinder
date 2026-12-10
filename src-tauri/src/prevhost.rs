@@ -20,12 +20,12 @@ use serde::Deserialize;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::TryRecvError;
 use std::sync::Arc;
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
 use std::sync::{Mutex, OnceLock};
 use windows::core::{w, Interface, GUID, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{BeginPaint, CreateSolidBrush, DeleteObject, EndPaint, FillRect, PAINTSTRUCT};
-use windows::Win32::System::Com::{CLSIDFromString, CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::Com::{CLSIDFromString, CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Shell::PropertiesSystem::{IInitializeWithFile, IInitializeWithStream};
@@ -67,13 +67,17 @@ const KEEP: usize = 4;
 
 struct Worker {
     id: u64,
-    tx: Sender<Cmd>,
+    tx: SyncSender<Cmd>,
     thread: u32,
     /// Its host window (0 until made), so it can be hidden if the thread is given up on.
     host: Arc<AtomicIsize>,
     retired: Arc<AtomicBool>,
 }
 static WORKER_IDS: AtomicU64 = AtomicU64::new(0);
+// Bound abandoned STA workers for the lifetime of this process. A hung
+// third-party COM handler cannot safely be terminated from another thread.
+const MAX_WORKERS: u64 = 3;
+static PREVIEW_DISABLED: AtomicBool = AtomicBool::new(false);
 
 static WORKER: OnceLock<Mutex<Worker>> = OnceLock::new();
 /// The newest show request; older ones still queued are skipped.
@@ -100,13 +104,15 @@ fn handler_clsid(ext: &str) -> Option<GUID> {
 }
 
 pub fn available(ext: &str) -> bool {
-    !ext.is_empty() && handler_clsid(ext).is_some()
+    !PREVIEW_DISABLED.load(Ordering::SeqCst) && !ext.is_empty() && handler_clsid(ext).is_some()
 }
 
 /// Hands `cmd` to the worker thread; returns which worker took it.
 fn send(cmd: Cmd) -> Result<u64, String> {
+    if PREVIEW_DISABLED.load(Ordering::SeqCst) { return Err("PREVIEW_DISABLED".into()); }
     let w = WORKER.get_or_init(|| Mutex::new(spawn())).lock().map_err(|e| e.to_string())?;
-    w.tx.send(cmd).map_err(|e| e.to_string())?;
+    if PREVIEW_DISABLED.load(Ordering::SeqCst) { return Err("PREVIEW_DISABLED".into()); }
+    w.tx.try_send(cmd).map_err(|e| e.to_string())?;
     unsafe { PostThreadMessageW(w.thread, WM_APP, WPARAM(0), LPARAM(0)) }.map_err(|e| e.message())?;
     Ok(w.id)
 }
@@ -134,7 +140,7 @@ pub fn show(parent: isize, path: String, gen: u64, host: Rect, inner: Rect, dark
             let timed_out_stage = stage.lock().map(|value| *value).unwrap_or("UNKNOWN");
             if let Some(w) = WORKER.get() {
                 if let Ok(mut w) = w.lock() {
-                    if w.id == id {
+                    if w.id == id && !w.retired.load(Ordering::SeqCst) {
                         w.retired.store(true, Ordering::SeqCst);
                         let h = w.host.load(Ordering::SeqCst);
                         if h != 0 {
@@ -142,7 +148,12 @@ pub fn show(parent: isize, path: String, gen: u64, host: Rect, inner: Rect, dark
                                 let _ = ShowWindowAsync(HWND(h as _), SW_HIDE);
                             }
                         }
-                        *w = spawn();
+                        if WORKER_IDS.load(Ordering::SeqCst) < MAX_WORKERS {
+                            *w = spawn();
+                        } else {
+                            // No further workers: preserve browsing and fallback previews.
+                            PREVIEW_DISABLED.store(true, Ordering::SeqCst);
+                        }
                     }
                 }
             }
@@ -153,13 +164,25 @@ pub fn show(parent: isize, path: String, gen: u64, host: Rect, inner: Rect, dark
 }
 
 pub fn move_to(rects: Option<(Rect, Rect)>) -> Result<(), String> {
+    if WORKER.get().is_none() || PREVIEW_DISABLED.load(Ordering::SeqCst) { return Ok(()); }
     send(Cmd::Move(rects)).map(drop)
 }
 
 /// Unloads the preview; shows queued before `gen` are dropped.
 pub fn hide(gen: u64) -> Result<(), String> {
     LATEST.fetch_max(gen, Ordering::SeqCst);
-    send(Cmd::Hide(gen)).map(drop)
+    if WORKER.get().is_none() || PREVIEW_DISABLED.load(Ordering::SeqCst) { return Ok(()); }
+    match send(Cmd::Hide(gen)) {
+        Ok(_) => Ok(()),
+        Err(error) => {
+            // A full queue must not leave the previous native window visible.
+            if let Some(w) = WORKER.get().and_then(|w| w.lock().ok()) {
+                let h = w.host.load(Ordering::SeqCst);
+                if h != 0 { unsafe { let _ = ShowWindowAsync(HWND(h as _), SW_HIDE); } }
+            }
+            Err(error)
+        }
+    }
 }
 
 /// Starts (and keeps) the handlers for `exts`, so their first preview is quick.
@@ -168,21 +191,22 @@ pub fn warm(exts: Vec<String>) -> Result<(), String> {
 }
 
 fn spawn() -> Worker {
-    let (tx, rx) = channel();
+    let (tx, rx) = sync_channel(64);
     let (ready_tx, ready_rx) = channel();
     let host = Arc::new(AtomicIsize::new(0));
     let shared = host.clone();
     let retired = Arc::new(AtomicBool::new(false));
     let worker_retired = retired.clone();
     std::thread::spawn(move || {
+        let initialized = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok() };
         unsafe {
-            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             // Create the message queue before anyone posts to it.
             let mut msg = MSG::default();
             let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
         }
         let _ = ready_tx.send(unsafe { GetCurrentThreadId() });
         run(rx, shared, worker_retired);
+        if initialized { unsafe { CoUninitialize(); } }
     });
     Worker { id: WORKER_IDS.fetch_add(1, Ordering::SeqCst), tx, thread: ready_rx.recv().unwrap_or(0), host, retired }
 }
@@ -213,7 +237,13 @@ fn run(rx: Receiver<Cmd>, shared_host: Arc<AtomicIsize>, retired: Arc<AtomicBool
                 loop {
                     match rx.try_recv() {
                         Ok(cmd) => handle(&mut st, cmd),
-                        Err(TryRecvError::Empty) if st.retired.load(Ordering::SeqCst) => break,
+                        Err(TryRecvError::Empty) if st.retired.load(Ordering::SeqCst) => {
+                            hide_host(&st);
+                            unload(&mut st);
+                            st.kept.clear();
+                            if let Some(h) = st.host.take() { let _ = DestroyWindow(h); }
+                            return;
+                        },
                         Err(TryRecvError::Empty) => match st.warm.pop() {
                             Some(ext) => warm_one(&mut st, &ext),
                             None => break,

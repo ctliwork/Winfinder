@@ -352,6 +352,36 @@ try {
     assert.equal(fs.existsSync(path.join(files, original)), false, 'temporary name is replaced');
     report.push({ name: `new-folder-rename-${menuStyle}-${mode}`, passed: true });
   }
+  // [ST-031/BUG-022] Exercise real WebView2 preview lifecycle repeatedly.
+  await cdp.send('HeapProfiler.collectGarbage');
+  const heapBefore = await cdp.send('Runtime.getHeapUsage');
+  const previewStress = await page.evaluate(async () => {
+    const pane = document.createElement('div');
+    document.body.appendChild(pane);
+    const helpers = { fileUrl: () => 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="16" height="16"%3E%3Crect width="16" height="16" fill="blue"/%3E%3C/svg%3E' };
+    let aborted = 0;
+    try {
+      for (let i = 0; i < 120; i++) {
+        const prev = pane._zoomAbort;
+        await window.Preview.fill(pane, { ext: 'svg', path: 'stress-' + i }, { helpers });
+        if (prev?.signal.aborted) aborted++;
+        if (!pane._zoomAbort || pane.querySelectorAll('img').length !== 1 || pane.querySelectorAll('.zbar').length !== 1) throw new Error('preview lifecycle');
+      }
+      const last = pane._zoomAbort;
+      window.Preview.release(pane);
+      if (last.signal.aborted) aborted++;
+      return { aborted, children: pane.childElementCount };
+    } finally {
+      window.Preview.release(pane);
+      pane.remove();
+    }
+  });
+  await cdp.send('HeapProfiler.collectGarbage');
+  const heapAfter = await cdp.send('Runtime.getHeapUsage');
+  assert.deepEqual(previewStress, { aborted: 120, children: 0 });
+  report.push({ name: 'preview-lifecycle-stress', passed: true, iterations: 120,
+    jsHeapBefore: heapBefore.usedSize, jsHeapAfter: heapAfter.usedSize });
+  console.log('PREVIEW_LIFECYCLE_PASS', JSON.stringify({ ...previewStress, heapBefore: heapBefore.usedSize, heapAfter: heapAfter.usedSize }));
   // Reduced transparency and high contrast must offer opaque readable surfaces.
   await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-transparency', value: 'reduce' }] });
   assert.equal(await page.locator('#sidebar').evaluate((e) => getComputedStyle(e).backdropFilter), 'none');

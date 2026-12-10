@@ -50,11 +50,12 @@ test('[IT-037/CHG-015] the newest column is revealed even when its parent cannot
 });
 
 test('[IT-038/CHG-015] closing the fixed pane invalidates its pending native preview', () => {
-  let closed = 0, hidden = 0;
+  let closed = 0, hidden = 0, released = 0;
   const media = {};
-  const columnPreview = { contains: (e) => e === media, _key: 'file', innerHTML: 'preview' };
+  const columnPreview = { querySelector: () => media, contains: (e) => e === media, _key: 'file', innerHTML: 'preview' };
   const ctx = vm.createContext({
     columnPreview, native: { el: media }, nativeHide: () => { hidden++; },
+    window: { Preview: { release: (element) => { assert.equal(element, media); released++; } } },
     document: { body: { classList: { toggle: (_, on) => { if (!on) closed++; } } } },
   });
   vm.runInContext(fn('syncColumnPane'), ctx);
@@ -64,6 +65,7 @@ test('[IT-038/CHG-015] closing the fixed pane invalidates its pending native pre
   ctx.syncColumnPane(false);
   assert.equal(closed, 1);
   assert.equal(hidden, 1);
+  assert.equal(released, 1);
   assert.equal(columnPreview._key, undefined);
   assert.equal(columnPreview.innerHTML, '');
 });

@@ -691,7 +691,7 @@
     renderToolbar();
     renderSidebar();
     await renderView(animate);
-    warmPreviews();
+    // Do not start third-party preview handlers for unselected files.
     renderPathbar();
     renderStatus();
     updatePane();
@@ -930,8 +930,9 @@
       if (!thumbPending.has(key)) {
         thumbPending.set(key, scheduleImageLoad(() => el.isConnected ? api.thumb(p, Math.min(512, px * 2)) : undefined)
           .then((value) => {
-            if (value !== undefined) thumbCache.set(key, value || null);
-            return value;
+            const result = !isWin && value === null && WEB_IMAGES.has(e.ext) && (e.size || 0) < 1.5e6 ? P.fileUrl(p) : value;
+            if (result !== undefined) thumbCache.set(key, result || null);
+            return result;
           }).finally(() => thumbPending.delete(key)));
       }
       url = await thumbPending.get(key);
