@@ -2338,12 +2338,18 @@
     const bar = $('#pathbar');
     if (bar.classList.contains('editing')) return;
     if (state.search.results || state.search.smart) {
+      bar._pathKey = null;
       const label = state.search.smart ? tabTitle(state) : '搜尋結果';
       bar.innerHTML = `<span class="crumb">${I.sidebar(state.search.smart ? 'smart' : 'recent')}<span>${esc(label)}：${state.entries.length} 個項目</span></span>`;
       return;
     }
-    if (state.cwd === HOME) { bar.innerHTML = `<span class="crumb">${folderIco(HOME, 16)}<span>常用</span></span>`; return; }
+    if (state.cwd === HOME) { bar._pathKey = null; bar.innerHTML = `<span class="crumb">${folderIco(HOME, 16)}<span>常用</span></span>`; return; }
     const chain = ancestors(state.cwd, P.root(state.cwd));
+    // Preserve the actual buttons across background watcher refreshes. A
+    // replacement between pointer-down and pointer-up loses the click.
+    const key = JSON.stringify(chain.map(p => [p, displayName(p)]));
+    if (bar._pathKey === key) return;
+    bar._pathKey = key;
     const sep = (extra = '') => `<svg class="crumb-sep ${extra}" viewBox="0 0 10 10" aria-hidden="true"><path d="M3.5 2l3 3-3 3"/></svg>`;
     bar.innerHTML = chain.map((p, i) => `
       <button class="crumb" data-path="${esc(p)}" title="${esc(p)}"${i === chain.length - 1 ? ' aria-current="location"' : ''}>${i === 0 ? shellIco(p, 16, I.drive()) : folderIco(p, 16)}<span>${esc(displayName(p))}</span></button>${i === 0 && chain.length > 1 ? sep('path-overflow-sep') + '<button type="button" class="path-overflow" title="顯示隱藏的上層資料夾" aria-haspopup="menu">⋯</button>' : ''}`).join(sep());
@@ -3549,6 +3555,7 @@
     if (state.search.results) return;
     const bar = $('#pathbar');
     bar.classList.add('editing');
+    bar._pathKey = null;
     bar.innerHTML = `<input id="path-input" spellcheck="false" placeholder="輸入路徑，按 Enter 前往" value="${esc(state.cwd === HOME ? '' : state.cwd)}">`;
     const input = $('#path-input');
     input.focus();

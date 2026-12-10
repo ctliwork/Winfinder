@@ -410,8 +410,18 @@ try {
   });
   const hiddenNow = await page.locator('#pathbar .crumb[hidden]').evaluateAll(cs => cs.map(c => c.dataset.path));
   assert.ok(hiddenNow.length > 0, 'second resize hides intermediate ancestors');
+  await page.evaluate(() => {
+    window.__breadcrumbEvents = [];
+    for (const type of ['pointerdown', 'pointerup', 'click']) {
+      document.addEventListener(type, ev => {
+        window.__breadcrumbEvents.push({ type, target: ev.target.className?.baseVal ?? ev.target.className, 
+          x: ev.clientX, y: ev.clientY, path: ev.composedPath().map(el => el.id || el.className?.baseVal || el.className || el.nodeName).slice(0, 5) });
+      }, { capture: true, once: true });
+    }
+  });
   await page.locator('#pathbar .path-overflow').click();
-  const menu = await page.evaluate(() => ({
+  const menu = await page.evaluate(() => ({ 
+    events: window.__breadcrumbEvents,
     hidden: document.querySelector('#menu').hidden,
     paths: [...document.querySelectorAll('#menu .mi[title]')].map(el => el.title),
     actualHidden: [...document.querySelectorAll('#pathbar .crumb[hidden]')].map(c => c.dataset.path),
@@ -420,7 +430,7 @@ try {
   assert.equal(menu.hidden, false, 'overflow menu opens');
   assert.deepEqual(menu.paths, menu.actualHidden, 'menu lists exactly the currently hidden ancestors');
   const target = { path: menu.paths.find(p => p.includes('Overflow-')) || menu.paths.at(-1) };
-  const menuItem = page.locator('#menu .mi[title]').filter({ hasText: path.basename(target.path) });
+  const menuItem = page.locator('#menu .mi[title]').nth(menu.paths.indexOf(target.path));
   await menuItem.click();
   await page.waitForFunction(p => document.querySelector('#pathbar .crumb:last-child')?.dataset.path?.toLowerCase() === p.toLowerCase(), target.path);
   await cdp.send('Emulation.clearDeviceMetricsOverride');
