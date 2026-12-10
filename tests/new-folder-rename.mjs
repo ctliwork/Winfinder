@@ -4,7 +4,7 @@ import vm from 'node:vm';
 import test from 'node:test';
 
 const source = fs.readFileSync(new URL('../renderer/app.js', import.meta.url), 'utf8');
-const nativeMenu = source.slice(source.indexOf('  async function nativeMenu('), source.indexOf('  async function showProperties('));
+const nativeMenu = source.slice(source.indexOf('  async function nativeBackgroundItems('), source.indexOf('  async function showProperties('));
 const createFolder = source.slice(source.indexOf('  async function newFolderNow('), source.indexOf('  function newFile('));
 
 function fixture(verb) {
@@ -17,7 +17,9 @@ function fixture(verb) {
       calls.push(['mkdir', dir]); return { ok: true, path: entry.path };
     } },
     P: { dirname: () => '/files' }, norm: (p) => p, isVirtual: () => false,
-    closeMenu() {}, toExtras: () => ({ extras: [], actions: [] }),
+    closeMenu() {}, clipboardFiles: async () => null,
+    viewItems: () => [], sortItems: () => [], GROUPS: [], groupFor: () => 'none',
+    viewMode: () => 'list', undoStack: [], refresh() {}, paste() {}, undo() {},
     pushUndo() {}, trashUndo() {}, toast: (s) => calls.push(['toast', s]),
     listDir: async () => calls.push(['listDir']),
     inColumnsMode: () => false, computeEntries() {},
@@ -48,3 +50,4 @@ test('[IT-003/BUG-001] cancelled native menu does not create or rename anything'
   await context.nativeMenu([], { background: true });
   assert.deepEqual(calls, [['delayed-refresh']]);
 });
+

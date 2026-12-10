@@ -158,3 +158,11 @@
 - IT-035、036 在修正前失敗，修正後通過。IT-037、038 驗證欄位定位與取消；ST-019 驗證 Windows 實際視窗六層資料夾、調整寬度、手動捲動及預覽切換。
 - 證據：[RUN-011](reports/RUN-011.md)；狀態：VERIFIED（RUN-011，自動化範圍）；[Windows CI](https://github.com/ctliwork/Winfinder/actions/runs/48451996800) 全部通過。
 - 異動：CHG-015。
+
+## BUG-018：資料夾空白處的原生選單缺少檔案總管命令
+
+- 重現：v0.3.65 直欄模式於同步資料夾內的空白處按右鍵；使用者截圖有 Shell 擴充與新增、內容，沒有檢視、排序、分組、重新整理、貼上。
+- 根因：`winshell.rs::context_menu` 以 `IShellFolder::CreateViewObject` 取得原生背景 IContextMenu；Winfinder 的自訂檔案檢視不具 Explorer 的檢視宿主命令，`renderer/app.js::nativeMenu` 原先又傳空 extras。
+- 修正：同一原生 HMENU 補上缺少的檢視與操作命令，保留現有 Shell 項目；重新利用 Winfinder 排序、分組、剪貼簿、復原與更新流程。
+- 證據：背景選單回歸測試先失敗（實際 extras=[]），修正後本機 45 項 JavaScript 測試通過；新增原生 HMENU 去重與直欄空白處 Windows E2E 驗證。實際 OneDrive 擴充視環境而異，待使用者實機確認。
+- 狀態：NOT_VERIFIED（Windows CI 待執行）；異動：CHG-018。

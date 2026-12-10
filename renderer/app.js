@@ -3034,6 +3034,32 @@
   // Right-click on Windows shows Explorer's own menu unless Settings say otherwise.
   function useWinMenu() { return !!api.nativeMenu && prefs.menuStyle !== 'finder'; }
 
+  // The shell supplies extensions and file verbs, but an Explorer folder view
+  // owns its view commands. Supply only those missing commands on its HMENU.
+  async function nativeBackgroundItems(dir) {
+    const clip = await clipboardFiles().catch(() => null);
+    return [
+      { label: '檢視', aliases: ['View', '查看'], children: viewItems() },
+      { label: '排序方式', aliases: ['Sort by', 'Sort'], children: sortItems(dir, { groups: false }).filter((i) => !i.disabled) },
+      ...(viewMode() !== 'gallery' ? [{ label: '分組依據', aliases: ['Group by', 'Group', '分組方式'], children: GROUPS.map(([key, label]) => ({
+        label, check: groupFor(dir) === key, action: () => setGroup(key, dir),
+      })) }] : []),
+      { label: '重新整理', aliases: ['Refresh', '刷新'], action: () => refresh(true) },
+      { label: '貼上', aliases: ['Paste', '粘贴'], disabled: !clip, action: paste },
+      { label: '復原', aliases: ['Undo', '撤銷'], disabled: !undoStack.length, action: undo },
+    ];
+  }
+
+  function nativeExtras(items) {
+    const actions = [];
+    const convert = (it) => it === '-' ? { label: '-' } : {
+      id: it.action ? actions.push(it.action) - 1 : 0,
+      label: it.label, checked: !!it.check, disabled: !!it.disabled,
+      aliases: it.aliases || [], children: (it.children || []).map(convert),
+    };
+    return { extras: items.map(convert), actions };
+  }
+
   async function nativeMenu(entries, { background = false, shift = false } = {}) {
     if (!api.nativeMenu) return false;
     let paths = [state.cwd];
@@ -3044,10 +3070,19 @@
       const dir = norm(P.dirname(items[0].path));
       paths = items.filter((e) => norm(P.dirname(e.path)) === dir).map((e) => e.path);
     } else if (state.cwd === HOME || state.search.results) return false;
+    const tab = state;
+    const { extras, actions } = nativeExtras(background ? await nativeBackgroundItems(paths[0]) : []);
+    if (background && (state !== tab || norm(state.cwd) !== norm(paths[0]))) return true;
     closeMenu();
     let verb = '';
-    // Let Windows supply the complete traditional menu, without app additions.
-    try { verb = await api.nativeMenu(paths, background, shift, []); } catch (err) { toast(`無法顯示選單：${err}`); return true; }
+    // Item menus remain entirely native. Background-only view commands are
+    // merged into the very same Windows popup, skipping existing shell items.
+    try { verb = await api.nativeMenu(paths, background, shift, extras); } catch (err) { toast(`無法顯示選單：${err}`); return true; }
+    if (background && (state !== tab || norm(state.cwd) !== norm(paths[0]))) return true;
+    if (background && verb.startsWith('app:')) {
+      await actions[Number(verb.slice(4))]?.();
+      return true;
+    }
     // Shell cannot request inline editing in our custom view. Create here so
     // the native menu and Ctrl+Shift+N share selection, rename, and undo.
     if (background && verb === 'newfolder') { await newFolder(); return true; }

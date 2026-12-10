@@ -42,7 +42,8 @@ async function check(name, invoke, expectedPaths, background = false, shift = fa
   assert.deepEqual(call.paths.map((p) => p.toLowerCase()).sort(), expectedPaths.map((p) => p.toLowerCase()).sort());
   assert.equal(call.background, background);
   assert.equal(call.shift, shift);
-  assert.deepEqual(call.extras, [], 'native menus contain no injected app commands');
+  if (background) assert.deepEqual(call.extras.map((i) => i.label), ['檢視', '排序方式', '分組依據', '重新整理', '貼上', '復原']);
+  else assert.deepEqual(call.extras, [], 'item menus contain no app commands');
   results.push({ name, passed: true, ...call });
   console.log('NATIVE MENU PASS', name);
 }
@@ -86,6 +87,11 @@ try {
   await check('Shift right-click', () => row('A.txt').click({ button: 'right', modifiers: ['Shift'] }), [path.join(files, 'A.txt')], false, true);
   await row('A.txt').click();
   await check('keyboard context menu', () => page.keyboard.press('Shift+F10'), [path.join(files, 'A.txt')]);
+  await page.keyboard.press('Control+3');
+  const column = page.locator('.col').filter({ has: page.locator('.nm', { hasText: 'Folder' }) }).last();
+  await column.waitFor();
+  const colBox = await column.boundingBox();
+  await check('column background', () => column.click({ button: 'right', position: { x: 20, y: colBox.height - 20 } }), [files], true);
   console.log('NATIVE MENU RESULT', JSON.stringify({ passed: true, results }));
 } catch (error) {
   popup(true);

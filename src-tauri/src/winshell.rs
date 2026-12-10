@@ -20,7 +20,7 @@ use windows::Win32::UI::Shell::{
     CMIC_MASK_SHIFT_DOWN, CMINVOKECOMMANDINFO, CMINVOKECOMMANDINFOEX, DROPFILES, GCS_VERBW, HDROP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, InsertMenuW, TrackPopupMenuEx, HMENU, MENU_ITEM_FLAGS, MF_BYPOSITION,
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, GetMenuItemCount, GetMenuStringW, InsertMenuW, TrackPopupMenuEx, HMENU, MENU_ITEM_FLAGS, MF_BYPOSITION,
     MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, SW_SHOWNORMAL, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_DRAWITEM,
     WM_INITMENUPOPUP, WM_MEASUREITEM, WM_MENUCHAR,
 };
@@ -120,7 +120,7 @@ fn invoke(cm: &IContextMenu, hwnd: HWND, verb: PCSTR, verb_w: PCWSTR, pt: POINT,
 
 /// An item the app adds to Explorer's menu. `label` "-" is a separator;
 /// `children` makes a submenu.
-#[derive(serde::Deserialize)]
+#[derive(Clone, serde::Deserialize)]
 pub struct Extra {
     #[serde(default)]
     pub id: u32,
@@ -131,6 +131,8 @@ pub struct Extra {
     pub disabled: bool,
     #[serde(default)]
     pub children: Vec<Extra>,
+    #[serde(default)]
+    pub aliases: Vec<String>,
 }
 
 // App items get command ids above the shell's range (1..0x7FFF).
@@ -174,6 +176,36 @@ unsafe fn add_extras(menu: HMENU, extras: &[Extra], pos: Option<u32>) -> u32 {
     n
 }
 
+// Ignore mnemonic markers, keyboard shortcuts and the localized "(X)"
+// suffix when comparing top-level shell command labels.
+fn menu_label(label: &str) -> String {
+    let mut label = label.split('\t').next().unwrap_or("").replace('&', "");
+    label = label.trim().to_string();
+    if label.ends_with(')') {
+        if let Some(start) = label.rfind('(') {
+            let key = &label[start + 1..label.len() - 1];
+            if key.len() == 1 && key.as_bytes()[0].is_ascii_alphabetic() {
+                label.truncate(start);
+            }
+        }
+    }
+    label.trim().to_lowercase()
+}
+
+unsafe fn missing_extras(menu: HMENU, extras: &[Extra]) -> Vec<Extra> {
+    let labels: Vec<String> = (0..unsafe { GetMenuItemCount(Some(menu)) }.max(0) as u32)
+        .filter_map(|pos| {
+            let mut buf = [0u16; 512];
+            let len = unsafe { GetMenuStringW(menu, pos, Some(&mut buf), MF_BYPOSITION) };
+            (len > 0).then(|| menu_label(&String::from_utf16_lossy(&buf[..len as usize])))
+        })
+        .collect();
+    extras.iter().filter(|e| {
+        !std::iter::once(&e.label).chain(e.aliases.iter())
+            .any(|label| labels.contains(&menu_label(label)))
+    }).cloned().collect()
+}
+
 // Inline editing belongs to the renderer, not Explorer's folder view.
 fn inline_command(verb: &str, background: bool) -> Option<&'static str> {
     if verb.eq_ignore_ascii_case("rename") {
@@ -206,8 +238,11 @@ pub fn show_menu(hwnd: HWND, paths: &[String], background: bool, shift: bool, ex
             return Err(hr.message());
         }
         if !extras.is_empty() {
-            let n = add_extras(menu, extras, Some(0));
-            let _ = InsertMenuW(menu, n, MF_BYPOSITION | MF_SEPARATOR, 0, PCWSTR::null());
+            let missing = if background { missing_extras(menu, extras) } else { extras.to_vec() };
+            let n = add_extras(menu, &missing, Some(0));
+            if n > 0 {
+                let _ = InsertMenuW(menu, n, MF_BYPOSITION | MF_SEPARATOR, 0, PCWSTR::null());
+            }
         }
         let mut pt = POINT::default();
         let _ = GetCursorPos(&mut pt);
@@ -534,6 +569,29 @@ mod tests {
         }
         std::fs::remove_file(file).unwrap();
         std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn background_menu_adds_missing_view_commands_without_duplicates() {
+        use super::{add_extras, missing_extras, menu_label, Extra, wide};
+        use windows::core::PCWSTR;
+        use windows::Win32::UI::WindowsAndMessaging::{AppendMenuW, CreatePopupMenu, DestroyMenu, GetMenuItemCount, MF_STRING};
+
+        assert_eq!(menu_label("重新整理(&E)"), "重新整理");
+        assert_eq!(menu_label("&Refresh\tF5"), "refresh");
+        let extras: Vec<Extra> = serde_json::from_str(r#"[{"id":0,"label":"檢視","aliases":["View"]},{"id":1,"label":"重新整理","aliases":["Refresh"]},{"id":2,"label":"貼上","aliases":["Paste"]}]"#).unwrap();
+        unsafe {
+            let menu = CreatePopupMenu().unwrap();
+            for label in ["&Refresh\tF5", "OneDrive"] {
+                let w = wide(label);
+                AppendMenuW(menu, MF_STRING, 42, PCWSTR(w.as_ptr())).unwrap();
+            }
+            let missing = missing_extras(menu, &extras);
+            assert_eq!(missing.iter().map(|e| e.label.as_str()).collect::<Vec<_>>(), ["檢視", "貼上"]);
+            assert_eq!(add_extras(menu, &missing, Some(0)), 2);
+            assert_eq!(GetMenuItemCount(Some(menu)), 4);
+            DestroyMenu(menu).unwrap();
+        }
     }
 
     #[test]
