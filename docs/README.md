@@ -32,3 +32,5 @@ CHG-009 第一切片已通過 [RUN-005](sdlc/test/reports/RUN-005.md)：原生�
 [CHG-017](sdlc/changes/CHG-017.md) 記錄欄寬繼承及全域設定；[RUN-013](sdlc/test/reports/RUN-013.md) 驗證記錄。
 
 [v0.3.65 更新說明](sdlc/releases/v0.3.65.md)：直欄寬度繼承及 200px 預設已發布。
+
+[v0.3.66 更新說明](sdlc/releases/v0.3.66.md)：原生背景右鍵選單缺少檔案總管檢視命令已修正並發布。
