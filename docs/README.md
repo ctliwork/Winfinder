@@ -58,3 +58,5 @@ CHG-009 第一切片已通過 [RUN-005](sdlc/test/reports/RUN-005.md)：原生�
 [CHG-028](sdlc/changes/CHG-028.md)：底部終端機面板與 AI Coding 路徑快速插入。
 
 [RUN-022](sdlc/test/reports/RUN-022.md)：CHG-028 的 61 項 JavaScript 測試、Rust 及真實 Windows 完整回歸驗證。
+
+[v0.3.70 更新說明](sdlc/releases/v0.3.70.md)：底部 Terminal 面板、可自訂 AI 路徑插入及長路徑自動折疊已發布。
