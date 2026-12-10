@@ -2153,6 +2153,36 @@
     input.addEventListener('compositionend', stop);
     input.addEventListener('blur', stop);
   }
+  // A physical right-button gesture owns copy/paste. Never paste from
+  // contextmenu: WebView and the native terminal may deliver it more than once.
+  function attachTerminalClipboard(el, xt, term) {
+    let pointer = null;
+    const suppress = (ev) => { ev.preventDefault(); ev.stopImmediatePropagation(); };
+    el.addEventListener('pointerdown', (ev) => {
+      if (ev.button !== 2) return;
+      suppress(ev);
+      pointer = ev.pointerId;
+    }, true);
+    el.addEventListener('pointercancel', (ev) => {
+      if (pointer === ev.pointerId) pointer = null;
+    }, true);
+    el.addEventListener('pointerup', async (ev) => {
+      if (ev.button !== 2) return;
+      suppress(ev);
+      if (pointer === null || pointer !== ev.pointerId) return;
+      pointer = null; // consume the gesture before awaiting the clipboard
+      if (!term.alive) return;
+      if (xt.hasSelection()) {
+        navigator.clipboard?.writeText(xt.getSelection()).catch(() => {});
+        xt.clearSelection();
+        return;
+      }
+      const text = await navigator.clipboard?.readText().catch(() => '');
+      if (text && term.alive) { xt.focus(); xt.paste(text); }
+    }, true);
+    el.addEventListener('contextmenu', suppress, true);
+  }
+
   function startTerm(t) {
     const term = t.term;
     const el = document.createElement('div');
@@ -2194,13 +2224,7 @@
       if (ev.ctrlKey && (ev.key === 'Tab' || ev.key === 'PageUp' || ev.key === 'PageDown')) return false; // tabs
       return true;
     });
-    // Right-click: copy the selection, or paste (as in Windows Terminal).
-    el.addEventListener('contextmenu', async (ev) => {
-      ev.preventDefault();
-      if (xt.hasSelection()) { navigator.clipboard?.writeText(xt.getSelection()).catch(() => {}); xt.clearSelection(); return; }
-      const text = await navigator.clipboard?.readText().catch(() => '');
-      if (text) xt.paste(text);
-    });
+    attachTerminalClipboard(el, xt, term);
     xt.onData((d) => term.alive && api.termWrite(term.id, d));
     xt.onResize(({ cols, rows }) => term.alive && api.termResize(term.id, cols, rows));
     xt.onTitleChange((title) => { term.title = title || ''; renderTabs(); });

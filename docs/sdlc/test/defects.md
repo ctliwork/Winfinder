@@ -197,3 +197,12 @@ BUG-020／021 自動化驗證更新：[RUN-017](reports/RUN-017.md) Windows CI �
 - 重現：使用者回報記憶體約 10GB，未保留 heap dump。
 - 已確認程式風險及修正：[CHG-024](../changes/CHG-024.md)。
 - 狀態：NOT_VERIFIED（本輪 CI 待完成）；不將已確認的程式缺陷直接等同於使用者 10GB 事件的唯一根因。
+
+BUG-022 自動化驗證更新：Windows CI [48475138211](https://github.com/ctliwork/Winfinder/actions/runs/48475138211) 全部成功，見 [RUN-018](reports/RUN-018.md)；使用者 10GB 事件未有 dump，仍需實機長時間確認。
+
+## BUG-023：終端機右鍵貼上兩次
+
+- 重現：終端機無選取文字時按一次右鍵；使用者回報剪貼簿文字重複。IT-053 本機以同一 pointer 手勢後兩個 contextmenu 事件重現（原實作收到兩份文字）；實際使用者事件數未捕捉。
+- 根因風險：renderer/app.js startTerm 原 handler 每次 contextmenu 無條件讀取並貼上；未以實體手勢為單次觸發界線。
+- 修正：以 capture pointerdown/up 配對、同步消費手勢後才非同步讀剪貼簿；阻止重複 contextmenu 及原生選單；取消手勢不貼上；保留選取複製及鍵盤貼上。
+- IT-053：修正前本機失敗（兩份 clip），修正後通過。ST-032：Windows 實際 WebView2 右鍵及 ConPTY raw CLI，驗證單次／兩次手勢；剪貼簿來源使用測試固定值。狀態：NOT_VERIFIED（CI 待完成）。

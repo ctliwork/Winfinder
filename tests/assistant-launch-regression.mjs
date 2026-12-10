@@ -155,3 +155,40 @@ test('[IT-049/BUG-020] composition caret uses the native input selection offset,
 });
 
 
+
+test('[IT-053/BUG-023] one physical right-click pastes once even when contextmenu repeats', async () => {
+  const listeners = new Map(), pasted = [], copied = [];
+  let selection = '';
+  const el = { addEventListener(type, handler, capture) { listeners.set(type, { handler, capture }); } };
+  const xt = { hasSelection: () => !!selection, getSelection: () => selection,
+    clearSelection() { selection = ''; }, paste(text) { pasted.push(text); }, focus() {} };
+  const term = { alive: true };
+  const ctx = vm.createContext({ el, xt, term, navigator: { clipboard: {
+    readText: async () => 'clip', writeText: async text => copied.push(text),
+  } } });
+  // This branch also runs against the old inline handler to reproduce the bug.
+  if (source.includes('function attachTerminalClipboard(')) {
+    vm.runInContext(fn('attachTerminalClipboard') + '\nattachTerminalClipboard(el, xt, term);', ctx);
+  } else {
+    const start = source.indexOf("    el.addEventListener('contextmenu', async (ev) => {", source.indexOf('  function startTerm('));
+    vm.runInContext(source.slice(start, source.indexOf('    xt.onData(', start)), ctx);
+  }
+  const emit = async type => {
+    const event = { button: 2, pointerId: 1, preventDefault() {}, stopImmediatePropagation() {} };
+    await listeners.get(type)?.handler(event);
+  };
+  const click = async () => {
+    await emit('pointerdown'); await emit('pointerup');
+    await emit('contextmenu'); await emit('contextmenu');
+  };
+  await click();
+  assert.deepEqual(pasted, ['clip']);
+  await click();
+  assert.deepEqual(pasted, ['clip', 'clip'], 'two separate clicks both paste');
+  selection = 'selected';
+  await click();
+  assert.deepEqual(copied, ['selected']);
+  assert.deepEqual(pasted, ['clip', 'clip'], 'copy does not also paste');
+  await emit('pointerdown'); await emit('pointercancel'); await emit('pointerup');
+  assert.deepEqual(pasted, ['clip', 'clip'], 'cancelled gesture does not paste');
+});

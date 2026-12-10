@@ -124,6 +124,29 @@ try {
   assert.equal(fs.readFileSync(input).subarray(beforeCommit).toString('utf8'), text);
   await cdp.detach();
   console.log('IME_CARET_PASS', JSON.stringify({ left, right }));
+  // [ST-032/BUG-023] A real right click must reach the raw CLI once.
+  // Stub only the clipboard source to avoid desktop clipboard contention in CI.
+  const clip = 'WINFINDER_PASTE_ONCE';
+  await page.evaluate(clip => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true, value: { readText: async () => clip, writeText: async () => {} },
+    });
+  }, clip);
+  const beforePaste = fs.statSync(input).size;
+  const screen = page.locator('.term.on .xterm-screen');
+  await screen.click({ button: 'right' });
+  await screen.evaluate(el => {
+    for (let i = 0; i < 2; i++) el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
+  });
+  for (let i = 0; i < 100 && fs.statSync(input).size < beforePaste + Buffer.byteLength(clip); i++) await sleep(100);
+  await sleep(350);
+  assert.equal(fs.readFileSync(input).subarray(beforePaste).toString('utf8'), clip, 'one right click sends clipboard once');
+  await screen.click({ button: 'right' });
+  for (let i = 0; i < 100 && fs.statSync(input).size < beforePaste + 2 * Buffer.byteLength(clip); i++) await sleep(100);
+  await sleep(350);
+  assert.equal(fs.readFileSync(input).subarray(beforePaste).toString('utf8'), clip.repeat(2), 'two distinct right clicks send two copies');
+  await page.evaluate(() => { delete navigator.clipboard; });
+  console.log('TERMINAL_RIGHT_PASTE_PASS');
   // [ST-021/CHG-016] The terminal has a real bottom inset.
   const spacing = await page.locator('.term.on').evaluate(el => ({
     padding: parseFloat(getComputedStyle(el).paddingBottom),
