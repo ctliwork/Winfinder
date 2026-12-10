@@ -80,13 +80,28 @@ fn assistant_script(launcher: Launcher) -> String {
     }} catch {{ Write-Host ('Winfinder: ' + $_.Exception.Message) -ForegroundColor Red }}"#, launcher.command())
 }
 
+// portable-pty rebuilds Windows PATH using the registry, which can replace
+// the inherited process PATH. Keep session-specific entries first, then
+// include freshly registered installation directories.
+fn merge_cli_path(process: &std::ffi::OsStr, registered: &std::ffi::OsStr) -> std::ffi::OsString {
+    let mut seen = std::collections::HashSet::new();
+    let paths = std::env::split_paths(process)
+        .chain(std::env::split_paths(registered))
+        .filter(|p| !p.as_os_str().is_empty() && seen.insert(p.to_string_lossy().to_lowercase()));
+    std::env::join_paths(paths).unwrap_or_else(|_| process.to_os_string())
+}
+
 fn startup_shell(kind: &str, cwd: &str, launcher: Option<Launcher>) -> Result<CommandBuilder, String> {
     let Some(launcher) = launcher else { return Ok(shell(kind)); };
     if !cfg!(windows) { return Err("CLI launch is supported on Windows".into()); }
     if !std::path::Path::new(cwd).is_dir() { return Err("Working directory is unavailable".into()); }
-    // AI CLI entry points support PowerShell, including UNC paths and npm shims.
+    // Use PowerShell for assistant startup and npm shims.
     // Leave the ordinary terminal's shell preference unchanged.
     let mut cmd = shell(if kind == "cmd" { "auto" } else { kind });
+    if let Some(process_path) = std::env::var_os("PATH") {
+        let path = merge_cli_path(&process_path, cmd.get_env("PATH").unwrap_or(std::ffi::OsStr::new("")));
+        cmd.env("PATH", path);
+    }
     cmd.env("WINFINDER_CLI_CWD", cwd);
     cmd.arg("-NoExit");
     // EncodedCommand passes the fixed script as one argument through Windows
@@ -313,6 +328,26 @@ mod tests {
             let _ = self.child.kill();
             let _ = self.child.wait();
             drop(self.master.take());
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn assistant_path_preserves_session_and_registry_entries() {
+        use std::ffi::OsStr;
+        let merged = merge_cli_path(
+            OsStr::new(r"C:\session;C:\shared"),
+            OsStr::new(r"c:\SHARED;C:\registered"),
+        );
+        let paths: Vec<_> = std::env::split_paths(&merged).collect();
+        assert_eq!(paths, [r"C:\session", r"C:\shared", r"C:\registered"].map(std::path::PathBuf::from));
+        let cwd = std::env::temp_dir();
+        let cmd = startup_shell("powershell", &cwd.to_string_lossy(), Some(Launcher::Claude)).unwrap();
+        if let Some(process) = std::env::var_os("PATH") {
+            let merged = std::env::split_paths(cmd.get_env("PATH").unwrap()).collect::<Vec<_>>();
+            for path in std::env::split_paths(&process).filter(|p| !p.as_os_str().is_empty()) {
+                assert!(merged.iter().any(|p| p.to_string_lossy().to_lowercase() == path.to_string_lossy().to_lowercase()));
+            }
         }
     }
 
