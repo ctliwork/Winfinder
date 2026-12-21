@@ -1,6 +1,6 @@
 {
-  "request_id": "2026-12-21-active-tab-glass",
-  "validated_sha": "f52187e526eacc71440c89f0e73e9f0a09020d2f",
-  "validation_run_id": 50715227562,
-  "notes": "資料夾與終端機的前景分頁改用粗體白字，搭配半透明玻璃底色、細邊框與陰影。淺色與深色模式下都更容易分辨目前選取的分頁。"
+  "request_id": "2026-12-21-restore-tab-background",
+  "validated_sha": "c7828c9da99a9bb2c97e518ce813849be969b73e",
+  "validation_run_id": 50717166613,
+  "notes": "前景分頁的背景與陰影還原為 v0.3.70 的樣式，僅將選取中的分頁文字改為純白粗體。"
 }
