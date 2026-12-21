@@ -19,7 +19,6 @@
   --glass-border: rgba(255, 255, 255, 0.7);
   --hairline: rgba(0, 0, 0, 0.08);
   --capsule: rgba(255, 255, 255, 0.72);
-  --active-tab: rgba(76, 80, 89, 0.94);
   --capsule-border: rgba(0, 0, 0, 0.07);
   --hover: rgba(0, 0, 0, 0.05);
   --sel-muted: rgba(0, 0, 0, 0.08);
@@ -49,7 +48,6 @@
     --glass-border: rgba(255, 255, 255, 0.075);
     --hairline: rgba(255, 255, 255, 0.065);
     --capsule: rgba(255, 255, 255, 0.045);
-    --active-tab: rgba(91, 96, 106, 0.88);
     --capsule-border: rgba(255, 255, 255, 0.06);
     --hover: rgba(255, 255, 255, 0.06);
     --sel-muted: rgba(255, 255, 255, 0.1);
@@ -79,7 +77,6 @@
   --glass-border: rgba(255, 255, 255, 0.075);
   --hairline: rgba(255, 255, 255, 0.065);
   --capsule: rgba(255, 255, 255, 0.045);
-  --active-tab: rgba(91, 96, 106, 0.88);
   --capsule-border: rgba(255, 255, 255, 0.06);
   --hover: rgba(255, 255, 255, 0.06);
   --sel-muted: rgba(255, 255, 255, 0.1);
@@ -222,12 +219,12 @@ body.sidebar-hidden #sidebar { width: 0; margin-left: 0; opacity: 0; border-widt
 .tab .ico { width: 17px; height: 15px; flex: none; }
 .tab .tab-lock { width: 13px; height: 13px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.3; opacity: 0.85; }
 .tab:hover { background: var(--hover); color: var(--text); }
-/* Keep the selected tab distinct from hover in both themes. */
+/* A quiet floating tab, with a fine glass edge instead of a coloured underline. */
 .tab:not(.active) .ico, .tab:not(.active) img.fico { opacity: 0.7; }
 .tab.active {
   color: #fff; font-weight: 700;
-  background: linear-gradient(rgba(255,255,255,.08), transparent), var(--active-tab);
-  box-shadow: var(--shadow-sm), inset 0 0 0 1px rgba(255,255,255,.18);
+  background: var(--capsule);
+  box-shadow: var(--shadow-sm), inset 0 1px 0 var(--surface-edge);
 }
 .tab.dragging { opacity: 0.6; }
 .tab-new {
