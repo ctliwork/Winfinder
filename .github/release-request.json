@@ -1,6 +1,6 @@
 {
-  "request_id": "2026-12-10-terminal-panel-ai-context",
-  "validation_run_id": 48566563910,
-  "validated_sha": "15e701324345aa132548bfe1ac8b66e02f2e249e",
-  "notes": "新增底部終端機面板：可在獨立分頁與底部面板間切換，調整高度、切換工作階段、收合或鎖定，保留既有 Claude Code／Codex CLI 工作階段。\nAI Coding 路徑插入：選取檔案／資料夾後按 Ctrl+Alt+I（可自訂），直接插入目前終端機且不自動送出。支援多選、目前資料夾與拖放。\n長路徑自動折疊：保留根目錄與目前資料夾，隱藏中間層級可展開導航。\n驗證：61 項 JavaScript、41 項 Rust，Windows 實際面板、快捷鍵、CLI、關窗、檔案操作、原生選單、預覽與拖曳完整回歸通過。"
+  "request_id": "2026-12-21-active-tab-glass",
+  "validated_sha": "f52187e526eacc71440c89f0e73e9f0a09020d2f",
+  "validation_run_id": 50715227562,
+  "notes": "資料夾與終端機的前景分頁改用粗體白字，搭配半透明玻璃底色、細邊框與陰影。淺色與深色模式下都更容易分辨目前選取的分頁。"
 }
