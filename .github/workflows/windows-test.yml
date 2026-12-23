@@ -4,6 +4,8 @@ name: Windows test
 # Windows, then the real app end to end (tests/windows-e2e.mjs). The report
 # and desktop screenshots are in the run's "e2e" artifact.
 on:
+  pull_request:
+    branches: [main]
   push:
     branches: [main]
     paths:
