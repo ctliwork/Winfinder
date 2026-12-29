@@ -891,9 +891,6 @@
       if (hit === null) return `<span class="tw">${fallback}</span>`;
       return `<span class="tw" data-thumb="${esc(e.path)}" data-px="${px}" data-icon="${esc(ext)}">${e.isDir ? pendingFolder(e.path, px, fallback) : fallback}</span>`;
     }
-    const key = thumbKey(e, px);
-    const cached = thumbCache.get(key);
-    if (cached) return `<span class="tw"><img src="${cached}" decoding="async" draggable="false"></span>`;
     const wantsThumb = canThumb(e);
     return `<span class="tw"${wantsThumb ? ` data-thumb="${esc(e.path)}" data-px="${px}"` : ''}>${I.file(e.ext)}</span>`;
   }
@@ -908,6 +905,7 @@
   }
   function thumbKey(e, px) { return `${e.path}|${e.mtime}|${px}`; }
 
+  const nearbyThumbs = new WeakSet();
   async function loadThumb(el) {
     const p = el.dataset.thumb;
     const px = Number(el.dataset.px);
@@ -937,11 +935,11 @@
           }).finally(() => thumbPending.delete(key)));
       }
       url = await thumbPending.get(key);
-      if (!el.isConnected || url === undefined) return;
+      if (!el.isConnected || !nearbyThumbs.has(el) || url === undefined) return;
     }
     if (!url && winIcons()) {
       const icon = await shellIconUrl(p, px, e.ext || '.');
-      if (icon && el.isConnected) el.innerHTML = `<img class="fico" src="${icon}" draggable="false">`;
+      if (icon && el.isConnected && nearbyThumbs.has(el)) el.innerHTML = `<img class="fico" src="${icon}" draggable="false">`;
       return;
     }
     if (url && el.isConnected) el.innerHTML = `<img src="${url}" decoding="async" draggable="false">`;
@@ -949,11 +947,22 @@
 
   function observeThumbs() {
     thumbObserver?.disconnect();
-    thumbObserver = new IntersectionObserver((items) => {
-      for (const it of items) {
-        if (!it.isIntersecting) continue;
-        thumbObserver.unobserve(it.target);
-        loadThumb(it.target);
+    thumbObserver = new IntersectionObserver((items, observer) => {
+      if (observer !== thumbObserver) return;
+      for (const { target: el, isIntersecting } of items) {
+        if (el.dataset.generic || el.dataset.icon != null) {
+          if (!isIntersecting) continue;
+          observer.unobserve(el);
+        } else if (!isIntersecting) {
+          // Drop decoded images outside the preload margin, even on cache hits.
+          nearbyThumbs.delete(el);
+          el.querySelector('img')?.remove();
+          continue;
+        } else {
+          nearbyThumbs.add(el);
+          if (el.querySelector('img')) continue;
+        }
+        loadThumb(el);
       }
     }, { root: content, rootMargin: '300px' });
     $$('[data-thumb]', view).forEach((el) => thumbObserver.observe(el));
