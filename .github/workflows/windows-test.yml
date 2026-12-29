@@ -36,6 +36,9 @@ jobs:
           workspaces: src-tauri
       - run: npm ci
 
+      - name: Memory and interaction regressions
+        run: node --test tests/folder-memory.test.mjs tests/thumbnail-memory.test.mjs tests/interaction-regression.mjs
+
       - name: Rust tests on Windows
         working-directory: src-tauri
         run: cargo test

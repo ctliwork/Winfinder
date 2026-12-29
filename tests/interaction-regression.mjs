@@ -83,7 +83,7 @@ test('[IT-007/BUG-004] Ctrl+Z waits for an in-flight new text file instead of un
     startRename() {
       context.G.renaming = '/files/new.txt';
       context.G.cancelRename = async () => { context.G.renaming = null; };
-    }, entryOf: () => null, toast() {}, dirCache: new Map(), refresh: async () => {},
+    }, entryOf: () => null, toast() {}, dirCache: new Map(), treeChildren: new Map(), refresh: async () => {},
     errText: (s) => s,
   });
   const undoStart = source.indexOf('  const undoStack = []');

@@ -77,7 +77,7 @@
   let panelTerm = null, panelOpen = false;
   // Bound derived caches by both count and estimated payload; active
   // directory listings remain complete, even when one folder is unusually large.
-  function createBudgetCache(maxEntries, maxWeight, weigh, protect = () => false) {
+  function createBudgetCache(maxEntries, maxWeight, weigh, protect = () => false, retainNewest = false) {
     const map = new Map();
     let weight = 0;
     const remove = (key) => {
@@ -101,12 +101,12 @@
       set(key, value) {
         remove(key);
         const cost = weigh(value, key);
-        if (cost > maxWeight && !protect(key)) return;
+        if (cost > maxWeight && !retainNewest && !protect(key)) return;
         map.set(key, { value, weight: cost });
         weight += cost;
         for (const old of map.keys()) {
           if (map.size <= maxEntries && weight <= maxWeight) break;
-          if (protect(old)) continue;
+          if ((retainNewest && key === old) || protect(old)) continue;
           remove(old);
         }
       },
