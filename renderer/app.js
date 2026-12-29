@@ -77,7 +77,7 @@
   let panelTerm = null, panelOpen = false;
   // Bound derived caches by both count and estimated payload; active
   // directory listings remain complete, even when one folder is unusually large.
-  function createBudgetCache(maxEntries, maxWeight, weigh, protect = () => false, retainNewest = false) {
+  function createBudgetCache(maxEntries, maxWeight, weigh, protect = () => false) {
     const map = new Map();
     let weight = 0;
     const remove = (key) => {
@@ -90,6 +90,7 @@
       get size() { return map.size; },
       get weight() { return weight; },
       has: (key) => map.has(key),
+      delete: remove,
       get(key) {
         const item = map.get(key);
         if (!item) return undefined;
@@ -100,12 +101,12 @@
       set(key, value) {
         remove(key);
         const cost = weigh(value, key);
-        if (cost > maxWeight && !retainNewest) return;
+        if (cost > maxWeight && !protect(key)) return;
         map.set(key, { value, weight: cost });
         weight += cost;
         for (const old of map.keys()) {
           if (map.size <= maxEntries && weight <= maxWeight) break;
-          if ((retainNewest && key === old) || protect(old)) continue;
+          if (protect(old)) continue;
           remove(old);
         }
       },
@@ -114,7 +115,16 @@
   }
   const imageWeight = (url, key) => 2 * ((url?.length || 0) + key.length) + 64;
   const dirCache = createBudgetCache(160, 50000, (v) => Math.max(1, v.entries.length),
-    (key) => (!!state.cwd && isUnder(state.cwd, key)) || G.treeOpen?.has(key), true);
+    (key) => key === (G.backgroundOwner || state).cwd);
+  const treeChildren = new Map();
+  function rememberChildren(dir, value) {
+    if (!G.treeOpen.has(dir) || value.error) {
+      treeChildren.delete(dir);
+      return;
+    }
+    treeChildren.set(dir, value.entries.filter(e => e.isDir)
+      .map(({ path, name, hidden, system }) => ({ path, name, hidden, system })));
+  }
   const thumbCache = createBudgetCache(512, 32 * 1024 * 1024, imageWeight);
   // Only a handful of native image requests should be active at once.
   const imageJobs = [];
@@ -251,6 +261,7 @@
     if (!force && dirCache.has(dir)) return dirCache.get(dir);
     const res = await api.list(dir);
     const value = res.ok ? { entries: res.entries } : { entries: [], error: res.error };
+    rememberChildren(dir, value);
     dirCache.set(dir, value);
     return value;
   }
@@ -536,7 +547,14 @@
     const parent = dirCache.get(P.dirname(p));
     const found = parent?.entries.find((e) => e.path === p);
     if (found) return found;
-    return state.entries.find((e) => e.path === p) || null;
+    const current = state.entries.find((e) => e.path === p);
+    if (current) return current;
+    // Visible parent columns can outlive their full cache entries.
+    for (const list of state.colLists) {
+      const match = list.find(e => e.path === p);
+      if (match) return match;
+    }
+    return null;
   }
 
   // What the content area shows: Home has its own page, search results never use columns.
@@ -583,11 +601,13 @@
     const { push = true, select = null, colActive = null, animate = true, silent = false } = opts;
     dir = canon(dir);
     const root = canon(opts.root || null);
+    let listing;
     if (dir === HOME) {
       await loadHome();
     } else {
       // Reuse a cached listing during drag; the Shell drag loop is off the UI thread.
       const res = await listDir(dir, !(G.dragActive && dirCache.has(dir)));
+      listing = res;
       if (res.error) {
         toast(`無法打開「${displayName(dir)}」：${errText(res.error)}`);
         return false;
@@ -601,6 +621,8 @@
     const prev = state.cwd;
     const changed = norm(prev || '') !== norm(dir);
     state.cwd = dir;
+    // The previous active folder could have occupied the entire budget.
+    if (listing && !G.backgroundOwner && !dirCache.has(dir)) dirCache.set(dir, listing);
     if (changed) clearSearch(false, silent);
     if (dir === HOME) state.colRoot = null;
     else if (root) state.colRoot = root;
@@ -725,8 +747,10 @@
 
   function subdirs(p) {
     const c = dirCache.get(p);
-    if (!c || c.error) return null;
-    return sortEntries(c.entries.filter((e) => e.isDir && isShown(e)), { key: 'name', dir: 1 }); // the tree is by name, wherever you are
+    if (G.treeOpen.has(p) && c && !treeChildren.has(p)) rememberChildren(p, c);
+    const children = treeChildren.get(p) || (c && !c.error ? c.entries.filter(e => e.isDir) : null);
+    if (!children) return null;
+    return sortEntries(children.filter(isShown), { key: 'name', dir: 1 }); // the tree is by name, wherever you are
   }
 
   // Explorer-style navigation tree: Home, pinned folders, drives; folders expand in place.
@@ -786,6 +810,7 @@
     if (p === PC) { prefs.pcCollapsed = !prefs.pcCollapsed; savePrefs(); renderSidebar(); return; }
     treeAttempted.delete(p);
     G.treeOpen.has(p) ? G.treeOpen.delete(p) : G.treeOpen.add(p);
+    if (!G.treeOpen.has(p)) treeChildren.delete(p);
     prefs.treeOpen = [...G.treeOpen];
     savePrefs();
     renderSidebar();
@@ -1193,7 +1218,12 @@
     syncColumnPane(mode === 'columns' && !!prefs.colPreview);
     view._v = null;
     queueFolderSizes();
-    if (mode !== 'columns') { view.className = ''; view.style.minWidth = ''; cancelAnimationFrame(glide); }
+    if (mode !== 'columns') {
+      state.colLists = [];
+      view.className = '';
+      view.style.minWidth = '';
+      cancelAnimationFrame(glide);
+    }
     $('#empty').hidden = true;
     const cut = new Set(G.clip?.op === 'move' ? G.clip.paths : []);
 
@@ -1264,9 +1294,9 @@
   async function renderColumns() {
     const tab = state;
     const chain = ancestors(state.cwd, state.colRoot);
-    await Promise.all(chain.map((d) => listDir(d)));
+    const listings = await Promise.all(chain.map((d) => listDir(d)));
     if (G.renaming || state !== tab || !inColumnsMode() || canon(state.cwd) !== chain.at(-1)) return;
-    state.colLists = chain.map((d) => groupItems(visibleOf(dirCache.get(d)?.entries || [], sortOf(d)), groupFor(d)));
+    state.colLists = chain.map((d, i) => groupItems(visibleOf(listings[i].entries, sortOf(d)), groupFor(d)));
     const n = chain.length - 1;
     const fresh = view._colsTab !== state.id || !view.classList.contains('columns');
     if (fresh) { view.innerHTML = ''; view.style.minWidth = ''; view._colsTab = state.id; }
@@ -1809,7 +1839,28 @@
     t.locked = !t.locked;
     renderTabs();
   }
+  // Only derived lists are disposable. switchTab reloads them before rendering.
+  const idleSince = new WeakMap();
+  function releaseIdleLists(now) {
+    if (G.booting || G.backgroundOwner) return;
+    for (const t of tabs) {
+      if (t === state || t.term || t.search.busy || t.search.results || t.search.smart) {
+        idleSince.delete(t);
+        continue;
+      }
+      if (!idleSince.has(t)) idleSince.set(t, now);
+      if (now - idleSince.get(t) < 60000) continue;
+      if (t.entries.length && t.cwd && t.cwd !== HOME && t.cwd !== state.cwd &&
+          (!state.cwd || !isUnder(state.cwd, t.cwd))) dirCache.delete(t.cwd);
+      if (t.entries.length) t.entries = [];
+      if (t.colLists.length) t.colLists = [];
+      if (t.homeItems.length) t.homeItems = [];
+    }
+  }
+  setInterval(() => releaseIdleLists(performance.now()), 15000);
+
   function renderTabs() {
+    idleSince.delete(state);
     const bar = $('#tabs');
     const oldScroll = [...bar.querySelectorAll('.tab-group')].map(el => el.scrollLeft);
     const tabHtml = (t) => `
@@ -1844,8 +1895,10 @@
     syncSearchUi();
     if (t.cwd === HOME) await loadHome();
     else await listDir(t.cwd, true);
+    if (state !== t) return;
     computeEntries();
     await render();
+    if (state !== t) return;
     content.scrollTop = t.scroll;
     watchCurrent();
     if (t.search.smart && !t.search.results && t.search.scope !== 'folder') runDeepSearch(); // restored or opened in the background
@@ -1895,10 +1948,15 @@
     } else {
       // Background tab: load it without touching the visible one.
       const cur = state;
+      G.backgroundOwner = cur;
       state = t;
-      const ok = await go(true);
-      if (!ok) await navigate(HOME, { silent: true });
-      state = cur;
+      try {
+        const ok = await go(true);
+        if (!ok) await navigate(HOME, { silent: true });
+      } finally {
+        if (state === t) state = cur;
+        G.backgroundOwner = null;
+      }
       renderTabs();
     }
   }
@@ -2986,6 +3044,7 @@
     let ok = false;
     try { ok = (await u.run()) !== false; } catch { ok = false; }
     dirCache.clear();
+    treeChildren.clear();
     if (typeof treeAttempted !== 'undefined') treeAttempted.clear();
     await refresh(true);
     toast(ok ? `已復原${u.label}` : `無法完全復原${u.label}`);
